@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { supabase } from "../integrations/supabase/client";
 
-// --- الأنواع والواجهات (Types & Interfaces) ---
+// --- Types & Interfaces ---
 export type UnitStatus =
   | "available"
   | "reserved"
@@ -131,7 +131,7 @@ export function AdminDashboardd() {
     "full",
   );
 
-  // 👇 حالات الفلتر والبحث الخاصة بقسّم الـ Pricing
+  // Filter states for Pricing
   const [pricingSearch, setPricingSearch] = useState<string>("");
   const [pricingMarketerFilter, setPricingMarketerFilter] =
     useState<string>("all");
@@ -389,6 +389,44 @@ export function AdminDashboardd() {
       setMarketerAccounts(data);
     }
   };
+
+  // --- Delete Handlers for Floors & Unit Types ---
+  const handleDeleteFloor = async (floorId: string, floorName: string) => {
+    const confirmDelete = window.confirm(
+      `⚠️ Are you sure you want to delete the floor "${floorName}"? This will remove all associated cell data.`,
+    );
+    if (!confirmDelete) return;
+
+    const { error } = await supabase
+      .from("srm_floors")
+      .delete()
+      .eq("id", floorId);
+    if (error) {
+      alert("Error deleting floor: " + error.message);
+    } else {
+      setFloors((prev) => prev.filter((f) => f.id !== floorId));
+      fetchMatrixData(selectedProjectId);
+    }
+  };
+
+  const handleDeleteUnitType = async (unitId: string, unitTitle: string) => {
+    const confirmDelete = window.confirm(
+      `⚠️ Are you sure you want to delete the unit type "${unitTitle}"? This will remove all associated cell data.`,
+    );
+    if (!confirmDelete) return;
+
+    const { error } = await supabase
+      .from("srm_unit_types")
+      .delete()
+      .eq("id", unitId);
+    if (error) {
+      alert("Error deleting unit type: " + error.message);
+    } else {
+      setUnitTypes((prev) => prev.filter((ut) => ut.id !== unitId));
+      fetchMatrixData(selectedProjectId);
+    }
+  };
+  // ------------------------------------------------
 
   const handleUpdateClientStatus = async (
     clientId: string,
@@ -654,7 +692,7 @@ export function AdminDashboardd() {
 
     if (dbError) {
       console.error("Error saving payment:", dbError);
-      alert("حدث خطأ أثناء حفظ الدفعة في قاعدة البيانات!");
+      alert("Error saving payment to database!");
       return;
     }
 
@@ -868,75 +906,69 @@ export function AdminDashboardd() {
     ]),
   );
 
-  // 👇 دالة فلترة قائمة الـ Pricing مع دعم الفلتر الجديد (البحث، الماركتر، الحالة)
- const pricingFilteredClients = useMemo(() => {
-   return marketerClients.filter((client) => {
-     // 1. 👇 تصفية الحالة: إظهار فقط العملاء في حالة التفاوض أو الإغلاق
-     const clientStatus = (client.status || "").toLowerCase();
-     if (clientStatus !== "negotiation" && clientStatus !== "closed") {
-       return false;
-     }
+  const pricingFilteredClients = useMemo(() => {
+    return marketerClients.filter((client) => {
+      const clientStatus = (client.status || "").toLowerCase();
+      if (clientStatus !== "negotiation" && clientStatus !== "closed") {
+        return false;
+      }
 
-     // 2. الفلترة حسب نوع الدفع
-     const paymentTypeStr = (
-       client.payment_type ||
-       (client.installment_plan ? "progressive payment" : "full payment")
-     ).toLowerCase();
+      const paymentTypeStr = (
+        client.payment_type ||
+        (client.installment_plan ? "progressive payment" : "full payment")
+      ).toLowerCase();
 
-     const isFull = paymentTypeStr.includes("full");
-     if (pricingSubTab === "full" && !isFull) return false;
-     if (pricingSubTab === "progressive" && isFull) return false;
+      const isFull = paymentTypeStr.includes("full");
+      if (pricingSubTab === "full" && !isFull) return false;
+      if (pricingSubTab === "progressive" && isFull) return false;
 
-     // 3. فلترة الماركتر
-     if (pricingMarketerFilter !== "all") {
-       const mName = client.marketer_name || client.marketerName || "";
-       if (mName !== pricingMarketerFilter) return false;
-     }
+      if (pricingMarketerFilter !== "all") {
+        const mName = client.marketer_name || client.marketerName || "";
+        if (mName !== pricingMarketerFilter) return false;
+      }
 
-     // 4. فلترة الحالة من القائمة المنسدلة (اختياري)
-     if (pricingStatusFilter !== "all") {
-       const status = client.status || "Reserved";
-       if (status.toLowerCase() !== pricingStatusFilter.toLowerCase())
-         return false;
-     }
+      if (pricingStatusFilter !== "all") {
+        const status = client.status || "Reserved";
+        if (status.toLowerCase() !== pricingStatusFilter.toLowerCase())
+          return false;
+      }
 
-     // 5. مربع البحث
-     if (pricingSearch.trim() !== "") {
-       const query = pricingSearch.toLowerCase();
-       const mName = (
-         client.marketer_name ||
-         client.marketerName ||
-         ""
-       ).toLowerCase();
-       const cName = (client.name || client.client_name || "").toLowerCase();
-       const phone = (client.phone || "").toLowerCase();
-       const projName = getProjectName(client).toLowerCase();
-       const unit = (
-         client.apartment_id ||
-         client.apartmentId ||
-         ""
-       ).toLowerCase();
+      if (pricingSearch.trim() !== "") {
+        const query = pricingSearch.toLowerCase();
+        const mName = (
+          client.marketer_name ||
+          client.marketerName ||
+          ""
+        ).toLowerCase();
+        const cName = (client.name || client.client_name || "").toLowerCase();
+        const phone = (client.phone || "").toLowerCase();
+        const projName = getProjectName(client).toLowerCase();
+        const unit = (
+          client.apartment_id ||
+          client.apartmentId ||
+          ""
+        ).toLowerCase();
 
-       const matches =
-         mName.includes(query) ||
-         cName.includes(query) ||
-         phone.includes(query) ||
-         projName.includes(query) ||
-         unit.includes(query);
+        const matches =
+          mName.includes(query) ||
+          cName.includes(query) ||
+          phone.includes(query) ||
+          projName.includes(query) ||
+          unit.includes(query);
 
-       if (!matches) return false;
-     }
+        if (!matches) return false;
+      }
 
-     return true;
-   });
- }, [
-   marketerClients,
-   pricingSubTab,
-   pricingMarketerFilter,
-   pricingStatusFilter,
-   pricingSearch,
-   getProjectName,
- ]);
+      return true;
+    });
+  }, [
+    marketerClients,
+    pricingSubTab,
+    pricingMarketerFilter,
+    pricingStatusFilter,
+    pricingSearch,
+    getProjectName,
+  ]);
 
   const handleClientSortToggle = (field: typeof clientSortField) => {
     if (clientSortField === field) {
@@ -1429,12 +1461,25 @@ export function AdminDashboardd() {
                       {unitTypes.map((ut) => (
                         <th
                           key={ut.id}
-                          className="border border-gray-400 p-2 font-semibold"
+                          className="border border-gray-400 p-2 font-semibold relative group"
                         >
-                          {ut.title} <br />
-                          <span className="font-normal text-[11px]">
-                            [area={ut.area}]
-                          </span>
+                          <div className="flex justify-between items-start gap-1">
+                            <div className="flex-1 text-center">
+                              {ut.title} <br />
+                              <span className="font-normal text-[11px]">
+                                [area={ut.area}]
+                              </span>
+                            </div>
+                            <button
+                              onClick={() =>
+                                handleDeleteUnitType(ut.id, ut.title)
+                              }
+                              className="text-red-400 hover:text-red-200 hover:bg-red-800/50 font-bold px-1.5 rounded transition opacity-0 group-hover:opacity-100 absolute right-1 top-1"
+                              title="Delete this Unit Type"
+                            >
+                              ✕
+                            </button>
+                          </div>
                         </th>
                       ))}
                     </tr>
@@ -1442,8 +1487,21 @@ export function AdminDashboardd() {
                   <tbody>
                     {floors.map((f) => (
                       <tr key={f.id}>
-                        <td className="border border-black bg-[#f2b827] text-black font-bold p-2 text-xs">
-                          {f.floor_name}
+                        <td className="border border-black bg-[#f2b827] text-black font-bold p-2 text-xs relative group min-w-[90px]">
+                          <div className="flex justify-between items-center gap-1">
+                            <span className="flex-1 text-center">
+                              {f.floor_name}
+                            </span>
+                            <button
+                              onClick={() =>
+                                handleDeleteFloor(f.id, f.floor_name)
+                              }
+                              className="text-red-700 hover:text-white hover:bg-red-600 font-bold px-1.5 py-0.5 rounded transition opacity-0 group-hover:opacity-100"
+                              title="Delete this Floor"
+                            >
+                              ✕
+                            </button>
+                          </div>
                         </td>
                         {unitTypes.map((ut) => {
                           const key = `${f.floor_name}__${ut.id}`;
@@ -1522,7 +1580,7 @@ export function AdminDashboardd() {
             </button>
           </div>
 
-          {/* 👇 شريط البحث والفلترة لقسم الـ Pricing (مطابق لطلبك في الصورة) */}
+          {/* 👇 شريط البحث والفلترة لقسم الـ Pricing */}
           <div className="flex flex-wrap items-center justify-between gap-3 bg-gray-50 p-3 rounded-xl border border-gray-300 mb-6">
             <div className="flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-lg border border-gray-300 focus-within:ring-2 focus-within:ring-blue-500">
               <span className="text-gray-400 text-xs">🔍</span>
@@ -1560,7 +1618,6 @@ export function AdminDashboardd() {
                   ) --
                 </option>
                 {marketerOptions.map((name) => {
-                  // حساب العملاء لهذا المسوق الذين في حالة تفاوض أو إغلاق فقط
                   const count = marketerClients.filter((c) => {
                     const s = (c.status || "").toLowerCase();
                     return (
@@ -1568,9 +1625,6 @@ export function AdminDashboardd() {
                       (s === "negotiation" || s === "closed")
                     );
                   }).length;
-
-                  // إذا كنت تريد إخفاء المسوق الذي لديه (0) عملاء في هذا القسم، قم بإزالة التعليق عن السطر التالي:
-                  // if (count === 0) return null;
 
                   return (
                     <option key={name} value={name}>
