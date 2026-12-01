@@ -57,18 +57,32 @@ function ConditionalBackToHome() {
 // 👈 مكون لالتقاط حدث استعادة كلمة المرور والتوجيه لصفحة المسوق تلقائياً
 function AuthListener() {
   const navigate = useNavigate();
+  const location = useLocation();
 
   useEffect(() => {
     const { data: authListener } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'PASSWORD_RECOVERY') {
-        navigate('/marketer-dashboard');
+      if (event === "PASSWORD_RECOVERY") {
+        // منع تحويل صفحات الأدمن المفتوحة في تبويبات أخرى
+        const isAdminPage =
+          location.pathname === "/admin-dashboard" ||
+          location.pathname === "/admin-dashboarddCRM";
+
+        if (isAdminPage) return;
+
+        // التوجيه لصفحة المسوق مع الحفاظ على معامل إعادة التعيين
+        if (
+          location.pathname !== "/marketer-dashboard" ||
+          !location.search.includes("mode=reset")
+        ) {
+          navigate("/marketer-dashboard?mode=reset", { replace: true });
+        }
       }
     });
 
     return () => {
       authListener.subscription.unsubscribe();
     };
-  }, [navigate]);
+  }, [navigate, location.pathname, location.search]);
 
   return null;
 }
