@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import { useLocation } from "react-router-dom";
 import { supabase } from "../integrations/supabase/client";
 import {
   Mail,
@@ -252,6 +253,17 @@ function SearchableCountrySelect({
 }
 
 export function MarketerDashboard() {
+  const location = useLocation();
+
+  const isRecoveryFlow = useCallback(() => {
+    if (typeof window === "undefined") return false;
+    const params = new URLSearchParams(window.location.search);
+    const hash = window.location.hash;
+    return params.get("mode") === "reset" || hash.includes("type=recovery");
+  }, []);
+
+  const initialRecovery = isRecoveryFlow();
+
   // --- Auth & User State ---
   const [currentMarketer, setCurrentMarketer] =
     useState<MarketerProfile | null>(null);
@@ -261,8 +273,8 @@ export function MarketerDashboard() {
 
   const [isSignUp, setIsSignUp] = useState(false);
   const [isForgotPassword, setIsForgotPassword] = useState(false);
-  const [isUpdatePassword, setIsUpdatePassword] = useState(false);
-  const isUpdatePasswordRef = useRef(false);
+  const [isUpdatePassword, setIsUpdatePassword] = useState(initialRecovery);
+  const isUpdatePasswordRef = useRef(initialRecovery);
   const formSectionRef = useRef<HTMLDivElement>(null);
 
   const setUpdatePasswordMode = (val: boolean) => {
@@ -620,11 +632,21 @@ export function MarketerDashboard() {
   );
 
   useEffect(() => {
+    if (isRecoveryFlow()) {
+      setUpdatePasswordMode(true);
+      setIsForgotPassword(false);
+      setIsSignUp(false);
+      setCurrentMarketer(null);
+      setLoadingUser(false);
+    }
+  }, [location.search, isRecoveryFlow]);
+
+  useEffect(() => {
     fetchProjects();
 
     const { data: authListener } = supabase.auth.onAuthStateChange(
       (event, session) => {
-        if (event === "PASSWORD_RECOVERY") {
+        if (event === "PASSWORD_RECOVERY" || isRecoveryFlow()) {
           setUpdatePasswordMode(true);
           setIsForgotPassword(false);
           setIsSignUp(false);
@@ -650,7 +672,7 @@ export function MarketerDashboard() {
     return () => {
       authListener.subscription.unsubscribe();
     };
-  }, [fetchProjects, fetchMarketerProfile]);
+  }, [fetchProjects, fetchMarketerProfile, isRecoveryFlow]);
 
   useEffect(() => {
     if (!selectedProjectId) return;
@@ -719,7 +741,7 @@ export function MarketerDashboard() {
     setAuthLoading(true);
 
     try {
-      const redirectUrl = `${window.location.origin}/marketer-dashboard`;
+      const redirectUrl = `${window.location.origin}/marketer-dashboard?mode=reset`;
 
       const { error } = await supabase.auth.resetPasswordForEmail(loginEmail, {
         redirectTo: redirectUrl,
@@ -1409,10 +1431,6 @@ export function MarketerDashboard() {
         }
       }
       // ========================================================
-
-      alert(
-        `✅ Lead successfully ${editingLeadId ? "updated" : "saved"} as "${targetStatus}"!`,
-      );
 
       alert(
         `✅ Lead successfully ${editingLeadId ? "updated" : "saved"} as "${targetStatus}"!`,
