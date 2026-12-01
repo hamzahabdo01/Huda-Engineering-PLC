@@ -1297,7 +1297,8 @@ export function AdminDashboardd() {
                   </div>
                   <button
                     type="submit"
-                    className="w-full bg-gray-800 hover:bg-black text-white font-bold py-2.5 rounded-lg text-xs transition shadow-sm"
+                    className="w-full bg-gray-800 hover:bg-black !text-white font-bold py-2.5 rounded-lg text-xs transition shadow-sm"
+                    style={{ color: "#ffffff" }}
                   >
                     +{" "}
                     {typicalFloorCount
