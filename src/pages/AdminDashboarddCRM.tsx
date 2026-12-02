@@ -67,6 +67,7 @@ export interface MarketerClient {
   total_payment?: number | string | null;
   down_payment?: number | string | null;
   payment_type?: string | null;
+  payments?: PaymentRecord[];
   installment_plan?: string | null;
   memo?: string | null;
   cpo_image?: string | null;
@@ -349,13 +350,22 @@ export function AdminDashboardd() {
 
     const leadIds = leadsList.map((l) => l.id);
     const receiptsMap: Record<string, any[]> = {};
+    const paymentsMap: Record<string, PaymentRecord[]> = {};
 
     if (leadIds.length > 0) {
-      const { data: receiptsData } = await supabase
-        .from("receipts")
-        .select("*")
-        .in("lead_id", leadIds)
-        .order("upload_date", { ascending: false });
+      const [{ data: receiptsData }, { data: paymentsData }] =
+        await Promise.all([
+          supabase
+            .from("receipts")
+            .select("*")
+            .in("lead_id", leadIds)
+            .order("upload_date", { ascending: false }),
+          supabase
+            .from("payments")
+            .select("*")
+            .in("lead_id", leadIds)
+            .order("created_at", { ascending: true }),
+        ]);
 
       if (receiptsData) {
         receiptsData.forEach((rc: any) => {
@@ -365,11 +375,21 @@ export function AdminDashboardd() {
           receiptsMap[rc.lead_id].push(rc);
         });
       }
+
+      if (paymentsData) {
+        paymentsData.forEach((pay: any) => {
+          if (!paymentsMap[pay.lead_id]) {
+            paymentsMap[pay.lead_id] = [];
+          }
+          paymentsMap[pay.lead_id].push(pay);
+        });
+      }
     }
 
     const clientsWithReceipts = leadsList.map((client) => ({
       ...client,
       receipts: receiptsMap[client.id] || [],
+      payments: paymentsMap[client.id] || [],
     }));
 
     setMarketerClients(clientsWithReceipts);
@@ -698,6 +718,13 @@ export function AdminDashboardd() {
 
     if (newPayment) {
       setClientPayments((prev) => [...prev, newPayment]);
+      setMarketerClients((prev) =>
+        prev.map((c) =>
+          c.id === selectedClientForPayment.id
+            ? { ...c, payments: [...(c.payments || []), newPayment] }
+            : c,
+        ),
+      );
     }
 
     setNewReceiptFile(null);
@@ -1712,9 +1739,13 @@ export function AdminDashboardd() {
 
                     const isFullPayment = paymentTypeStr.includes("full");
                     const totalVal = Number(client.total_payment) || 0;
-                    const downVal = Number(client.down_payment) || 0;
-                    const remainingVal =
-                      totalVal > downVal ? totalVal - downVal : 0;
+                    const savedPayments =
+                      client.payments || client.payment_history || [];
+                    const paidVal = savedPayments.reduce(
+                      (sum, pay) => sum + (Number(pay.amount) || 0),
+                      0,
+                    );
+                    const remainingVal = Math.max(0, totalVal - paidVal);
 
                     return (
                       <tr
@@ -1758,21 +1789,22 @@ export function AdminDashboardd() {
                               : "—"}
                         </td>
                         <td className="p-3 border font-semibold">
-                          {client.total_payment ? (
-                            isFullPayment ? (
-                              <span className="text-emerald-600 font-bold">
-                                Paid in Full (0 ETB Unpaid)
+                          {totalVal > 0 ? (
+                            <div className="flex flex-col text-[11px]">
+                              <span className="text-emerald-700">
+                                Paid: {paidVal.toLocaleString()} ETB
                               </span>
-                            ) : (
-                              <div className="flex flex-col text-[11px]">
-                                <span className="text-emerald-700">
-                                  Paid: {downVal.toLocaleString()} ETB
-                                </span>
-                                <span className="text-rose-600">
-                                  Unpaid: {remainingVal.toLocaleString()} ETB
-                                </span>
-                              </div>
-                            )
+                              <span
+                                className={
+                                  remainingVal <= 0
+                                    ? "text-emerald-600 font-bold"
+                                    : "text-rose-600"
+                                }
+                              >
+                                Unpaid: {remainingVal.toLocaleString()} ETB
+                                {remainingVal <= 0 ? " (Paid in Full)" : ""}
+                              </span>
+                            </div>
                           ) : (
                             "—"
                           )}
