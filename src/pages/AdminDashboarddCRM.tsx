@@ -146,6 +146,8 @@ export function AdminDashboardd() {
   const [newPaymentAmount, setNewPaymentAmount] = useState<string>("");
   const [hasReceipt, setHasReceipt] = useState<boolean>(true);
   const [newReceiptFile, setNewReceiptFile] = useState<File | null>(null);
+  const [selectedExistingReceiptUrl, setSelectedExistingReceiptUrl] =
+    useState<string>("");
   const [newReceiptPreview, setNewReceiptPreview] = useState<string | null>(
     null,
   );
@@ -267,6 +269,7 @@ export function AdminDashboardd() {
       setNewPaymentAmount("");
       setHasReceipt(true);
       setNewReceiptFile(null);
+      setSelectedExistingReceiptUrl("");
       setNewReceiptPreview(null);
     }
   }, [selectedClientForPayment]);
@@ -668,67 +671,72 @@ export function AdminDashboardd() {
 
   const handleAddPaymentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedClientForPayment) return;
 
-    let finalReceiptUrl: string | null = null;
+    setIsSavingPayment(true);
 
-    if (newReceiptFile) {
-      const fileExt = newReceiptFile.name.split(".").pop();
-      const filePath = `receipts/${Date.now()}_${Math.random().toString(36).substring(2)}.${fileExt}`;
+    try {
+      let finalReceiptUrl: string | null = null;
 
-      const { data, error } = await supabase.storage
-        .from("receipts")
-        .upload(filePath, newReceiptFile);
+      if (newReceiptFile) {
+        const fileExt = newReceiptFile.name.split(".").pop();
+        const filePath = `receipts/${Date.now()}_${Math.random().toString(36).substring(2)}.${fileExt}`;
 
-      if (!error && data) {
-        const { data: publicUrlData } = supabase.storage
+        const { data, error } = await supabase.storage
           .from("receipts")
-          .getPublicUrl(filePath);
+          .upload(filePath, newReceiptFile);
 
-        finalReceiptUrl = publicUrlData.publicUrl;
+        if (!error && data) {
+          const { data: publicUrlData } = supabase.storage
+            .from("receipts")
+            .getPublicUrl(filePath);
+
+          finalReceiptUrl = publicUrlData.publicUrl;
+        }
+      } else if (selectedExistingReceiptUrl) {
+        finalReceiptUrl = selectedExistingReceiptUrl;
       }
-    } else {
-      const existingReceipts = getAllReceiptFiles(selectedClientForPayment);
-      if (existingReceipts.length > 0) {
-        finalReceiptUrl = existingReceipts[0].url;
+
+      const nextPaymentNumber = clientPayments.length + 1;
+      const paymentName = getOrdinalPaymentName(nextPaymentNumber);
+
+      const { data: newPayment, error: dbError } = await supabase
+        .from("payments")
+        .insert([
+          {
+            lead_id: selectedClientForPayment.id,
+            payment_name: paymentName,
+            date: newPaymentDate,
+            amount: Number(newPaymentAmount),
+            receipt_url: finalReceiptUrl,
+          },
+        ])
+        .select()
+        .single();
+
+      if (dbError) {
+        console.error("Error saving payment:", dbError);
+        alert("Error saving payment to database!");
+        return;
       }
+
+      if (newPayment) {
+        setClientPayments((prev) => [...prev, newPayment]);
+        setMarketerClients((prev) =>
+          prev.map((c) =>
+            c.id === selectedClientForPayment.id
+              ? { ...c, payments: [...(c.payments || []), newPayment] }
+              : c,
+          ),
+        );
+      }
+
+      setNewReceiptFile(null);
+      setSelectedExistingReceiptUrl("");
+      setNewPaymentAmount("");
+    } finally {
+      setIsSavingPayment(false);
     }
-
-    const nextPaymentNumber = clientPayments.length + 1;
-    const paymentName = getOrdinalPaymentName(nextPaymentNumber);
-
-    const { data: newPayment, error: dbError } = await supabase
-      .from("payments")
-      .insert([
-        {
-          lead_id: selectedClientForPayment.id,
-          payment_name: paymentName,
-          date: newPaymentDate,
-          amount: Number(newPaymentAmount),
-          receipt_url: finalReceiptUrl,
-        },
-      ])
-      .select()
-      .single();
-
-    if (dbError) {
-      console.error("Error saving payment:", dbError);
-      alert("Error saving payment to database!");
-      return;
-    }
-
-    if (newPayment) {
-      setClientPayments((prev) => [...prev, newPayment]);
-      setMarketerClients((prev) =>
-        prev.map((c) =>
-          c.id === selectedClientForPayment.id
-            ? { ...c, payments: [...(c.payments || []), newPayment] }
-            : c,
-        ),
-      );
-    }
-
-    setNewReceiptFile(null);
-    setNewPaymentAmount("");
   };
 
   const getOrdinalFloorName = (num: number): string => {
@@ -2057,7 +2065,7 @@ export function AdminDashboardd() {
 
                           <div>
                             <label className="block text-[11px] font-bold text-slate-300 mb-1">
-                              3. Receipt File (Upload New or Use Existing)
+                              3. Receipt File (Upload New or Select Existing)
                             </label>
 
                             <div className="mb-3">
@@ -2068,10 +2076,25 @@ export function AdminDashboardd() {
                                   const file = e.target.files?.[0];
                                   if (file) {
                                     setNewReceiptFile(file);
+                                    setSelectedExistingReceiptUrl("");
                                   }
                                 }}
                                 className="block w-full text-xs text-slate-300 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-indigo-600 file:text-white hover:file:bg-indigo-500 cursor-pointer bg-slate-800 border border-slate-700 rounded-lg"
                               />
+                              {newReceiptFile && (
+                                <div className="flex items-center justify-between mt-1.5 text-[10px] text-emerald-400">
+                                  <span className="truncate">
+                                    ✓ New file: {newReceiptFile.name}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setNewReceiptFile(null)}
+                                    className="text-rose-400 hover:text-rose-300 font-bold ml-2"
+                                  >
+                                    Clear
+                                  </button>
+                                </div>
+                              )}
                             </div>
 
                             {(() => {
@@ -2082,28 +2105,95 @@ export function AdminDashboardd() {
                               if (existingReceipts.length > 0) {
                                 return (
                                   <div className="p-3 bg-slate-800 border border-slate-700 rounded-lg space-y-2">
-                                    <p className="text-[11px] text-emerald-400 font-bold">
-                                      📄 Receipts Available in Database:
-                                    </p>
-                                    <div className="flex flex-col gap-1.5">
-                                      {existingReceipts.map((rf, idx) => (
-                                        <div
-                                          key={idx}
-                                          className="flex items-center justify-between bg-slate-900 p-2 rounded border border-slate-700 text-xs"
-                                        >
-                                          <span className="text-slate-300 font-medium truncate max-w-[180px]">
-                                            {rf.label}
-                                          </span>
-                                          <a
-                                            href={rf.url}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-[10px] rounded transition"
+                                    <div className="flex items-center justify-between gap-2">
+                                      <p className="text-[11px] text-emerald-400 font-bold">
+                                        📄 Receipts Available in Database:
+                                      </p>
+                                      <span className="text-[10px] text-slate-400">
+                                        Click to select
+                                      </span>
+                                    </div>
+
+                                    <div className="flex flex-col gap-1.5 max-h-40 overflow-y-auto pr-1">
+                                      {existingReceipts.map((rf, idx) => {
+                                        const isSelected =
+                                          !newReceiptFile &&
+                                          selectedExistingReceiptUrl === rf.url;
+                                        const usedInPayment =
+                                          clientPayments.find(
+                                            (p) => p.receipt_url === rf.url,
+                                          );
+
+                                        return (
+                                          <div
+                                            key={idx}
+                                            onClick={() => {
+                                              if (isSelected) {
+                                                setSelectedExistingReceiptUrl(
+                                                  "",
+                                                );
+                                              } else {
+                                                setSelectedExistingReceiptUrl(
+                                                  rf.url,
+                                                );
+                                                setNewReceiptFile(null);
+                                              }
+                                            }}
+                                            className={`flex items-center justify-between gap-2 p-2 rounded border text-xs cursor-pointer transition ${
+                                              isSelected
+                                                ? "bg-emerald-950/60 border-emerald-400 ring-1 ring-emerald-400"
+                                                : "bg-slate-900 border-slate-700 hover:border-slate-500"
+                                            }`}
                                           >
-                                            View Receipt
-                                          </a>
-                                        </div>
-                                      ))}
+                                            <div className="flex items-center gap-2 min-w-0">
+                                              <input
+                                                type="radio"
+                                                name="selectedExistingReceipt"
+                                                checked={isSelected}
+                                                onChange={() => {
+                                                  setSelectedExistingReceiptUrl(
+                                                    rf.url,
+                                                  );
+                                                  setNewReceiptFile(null);
+                                                }}
+                                                onClick={(e) =>
+                                                  e.stopPropagation()
+                                                }
+                                                className="accent-emerald-500 cursor-pointer shrink-0"
+                                              />
+                                              <div className="min-w-0">
+                                                <span
+                                                  className={`block font-medium truncate ${
+                                                    isSelected
+                                                      ? "text-emerald-300 font-bold"
+                                                      : "text-slate-300"
+                                                  }`}
+                                                >
+                                                  {rf.label}
+                                                </span>
+                                                {usedInPayment && (
+                                                  <span className="text-[9px] text-amber-300 font-semibold">
+                                                    Used in{" "}
+                                                    {usedInPayment.payment_name}
+                                                  </span>
+                                                )}
+                                              </div>
+                                            </div>
+
+                                            <a
+                                              href={rf.url}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              onClick={(e) =>
+                                                e.stopPropagation()
+                                              }
+                                              className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-[10px] rounded transition whitespace-nowrap shrink-0"
+                                            >
+                                              View Receipt
+                                            </a>
+                                          </div>
+                                        );
+                                      })}
                                     </div>
                                   </div>
                                 );
