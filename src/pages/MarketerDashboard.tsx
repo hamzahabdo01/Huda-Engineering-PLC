@@ -346,6 +346,8 @@ export function MarketerDashboard() {
   const [receiptFiles, setReceiptFiles] = useState<File[]>([]);
   const [receiptUrl, setReceiptUrl] = useState<string>("");
   const [uploadingReceipt, setUploadingReceipt] = useState<boolean>(false);
+  const [isSavingLead, setIsSavingLead] = useState<boolean>(false);
+  const isSavingLeadRef = useRef<boolean>(false);
 
   // Leads State & Country Code State
   const [leads, setLeads] = useState<Lead[]>([]);
@@ -1110,6 +1112,10 @@ export function MarketerDashboard() {
 
   const handleSaveLeadWithAction = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    // 🛑 منع إرسال الطلب أكثر من مرة أثناء ضعف الشبكة
+    if (isSavingLeadRef.current) return;
+
     const cleanPhone = clientPhone.trim();
 
     if (!clientName || !cleanPhone) {
@@ -1128,7 +1134,6 @@ export function MarketerDashboard() {
     }
 
     const { fullPhone } = formatCleanPhone(countryCode, cleanPhone);
-
     const targetStatus = normalizeStatus(actionStatus);
 
     if (targetStatus !== "New" && selectedUnits.length === 0) {
@@ -1138,136 +1143,140 @@ export function MarketerDashboard() {
       return;
     }
 
-    // 📤 رفع صورة CPO إن وجدت
-    let uploadedCpoUrl = cpoUrl;
-    if (targetStatus === "Request for Qualification" && cpoFile) {
-      setUploadingCpo(true);
-      try {
-        const fileExt = cpoFile.name.split(".").pop();
-        const fileName = `${Date.now()}_${Math.random().toString(36).substring(2, 7)}.${fileExt}`;
-        const filePath = `cpo_documents/${fileName}`;
+    // 🔒 تفعيل القفل قبل أي عملية رفع أو اتصال بقاعدة البيانات
+    isSavingLeadRef.current = true;
+    setIsSavingLead(true);
 
-        const { error: uploadError } = await supabase.storage
-          .from("cpo-files")
-          .upload(filePath, cpoFile);
-
-        if (uploadError) {
-          const { error: fallbackError } = await supabase.storage
-            .from("leads")
-            .upload(filePath, cpoFile);
-
-          if (fallbackError) {
-            console.error("CPO Upload Error:", uploadError);
-            alert(
-              `⚠️ Warning: Failed to upload CPO image (${uploadError.message}). Saving lead without new image.`,
-            );
-          } else {
-            const { data: publicUrlData } = supabase.storage
-              .from("leads")
-              .getPublicUrl(filePath);
-            uploadedCpoUrl = publicUrlData.publicUrl;
-          }
-        } else {
-          const { data: publicUrlData } = supabase.storage
-            .from("cpo-files")
-            .getPublicUrl(filePath);
-          uploadedCpoUrl = publicUrlData.publicUrl;
-        }
-      } catch (err: any) {
-        console.error("Upload Error:", err);
-      } finally {
-        setUploadingCpo(false);
-      }
-    }
-
-    // 🧾 📤 رفع صور/ملفات الإيصالات المتعددة
-    const uploadedReceiptUrls: string[] = [];
-    if (targetStatus === "Closed" && receiptFiles.length > 0) {
-      setUploadingReceipt(true);
-      try {
-        for (const file of receiptFiles) {
-          const fileExt = file.name.split(".").pop();
-          const fileName = `receipt_${Date.now()}_${Math.random().toString(36).substring(2, 7)}.${fileExt}`;
-          const filePath = `receipts/${fileName}`;
+    try {
+      // 📤 رفع صورة CPO إن وجدت
+      let uploadedCpoUrl = cpoUrl;
+      if (targetStatus === "Request for Qualification" && cpoFile) {
+        setUploadingCpo(true);
+        try {
+          const fileExt = cpoFile.name.split(".").pop();
+          const fileName = `${Date.now()}_${Math.random().toString(36).substring(2, 7)}.${fileExt}`;
+          const filePath = `cpo_documents/${fileName}`;
 
           const { error: uploadError } = await supabase.storage
             .from("cpo-files")
-            .upload(filePath, file);
+            .upload(filePath, cpoFile);
 
           if (uploadError) {
-            console.error("Receipt Upload Error:", uploadError);
-            alert(
-              `⚠️ خطأ أثناء رفع الإيصال (${file.name}): ${uploadError.message}`,
-            );
+            const { error: fallbackError } = await supabase.storage
+              .from("leads")
+              .upload(filePath, cpoFile);
+
+            if (fallbackError) {
+              console.error("CPO Upload Error:", uploadError);
+              alert(
+                `⚠️ Warning: Failed to upload CPO image (${uploadError.message}). Saving lead without new image.`,
+              );
+            } else {
+              const { data: publicUrlData } = supabase.storage
+                .from("leads")
+                .getPublicUrl(filePath);
+              uploadedCpoUrl = publicUrlData.publicUrl;
+            }
           } else {
             const { data: publicUrlData } = supabase.storage
               .from("cpo-files")
               .getPublicUrl(filePath);
-            uploadedReceiptUrls.push(publicUrlData.publicUrl);
+            uploadedCpoUrl = publicUrlData.publicUrl;
           }
+        } catch (err: any) {
+          console.error("Upload Error:", err);
+        } finally {
+          setUploadingCpo(false);
         }
-      } catch (err: any) {
-        console.error("Receipt Upload Error:", err);
-      } finally {
-        setUploadingReceipt(false);
       }
-    }
 
-    // الاحتفاظ بآخر رابط إيصال في حقل الجدول الأساسي للتوافق
-    const primaryReceiptUrl =
-      uploadedReceiptUrls.length > 0
-        ? uploadedReceiptUrls[uploadedReceiptUrls.length - 1]
-        : receiptUrl;
+      // 🧾 📤 رفع صور/ملفات الإيصالات المتعددة
+      const uploadedReceiptUrls: string[] = [];
+      if (targetStatus === "Closed" && receiptFiles.length > 0) {
+        setUploadingReceipt(true);
+        try {
+          for (const file of receiptFiles) {
+            const fileExt = file.name.split(".").pop();
+            const fileName = `receipt_${Date.now()}_${Math.random().toString(36).substring(2, 7)}.${fileExt}`;
+            const filePath = `receipts/${fileName}`;
 
-    const apartmentLabels = selectedUnits.map((u) => u.label).join(" | ");
-    const unitKeys = selectedUnits.map((u) => u.key).join(" | ");
+            const { error: uploadError } = await supabase.storage
+              .from("cpo-files")
+              .upload(filePath, file);
 
-    const finalSource =
-      clientSource === "Other" ? customSource.trim() : clientSource;
+            if (uploadError) {
+              console.error("Receipt Upload Error:", uploadError);
+              alert(
+                `⚠️ خطأ أثناء رفع الإيصال (${file.name}): ${uploadError.message}`,
+              );
+            } else {
+              const { data: publicUrlData } = supabase.storage
+                .from("cpo-files")
+                .getPublicUrl(filePath);
+              uploadedReceiptUrls.push(publicUrlData.publicUrl);
+            }
+          }
+        } catch (err: any) {
+          console.error("Receipt Upload Error:", err);
+        } finally {
+          setUploadingReceipt(false);
+        }
+      }
 
-    const leadPayload: any = {
-      name: clientName,
-      phone: fullPhone,
-      source: finalSource,
-      apartment_id: apartmentLabels || null,
-      unit_key: unitKeys || null,
-      project_id: selectedProjectId,
-      marketer_id: currentMarketer?.id,
-      marketer_name: currentMarketer?.name,
-      status: targetStatus,
-      site_visit: siteVisit,
-      office_visit: officeVisit,
-      site_visit_date: siteVisit ? siteVisitDate : null,
-      office_visit_date: officeVisit ? officeVisitDate : null,
-      cpo: uploadedCpoUrl || null,
-      receipt_url: primaryReceiptUrl || null,
-      payment_type:
-        targetStatus === "Negotiation" || targetStatus === "Closed"
-          ? paymentType
-          : null,
-      total_payment:
-        (targetStatus === "Negotiation" || targetStatus === "Closed") &&
-        totalPayment
-          ? parseFloat(totalPayment)
-          : null,
-      down_payment:
-        (targetStatus === "Negotiation" || targetStatus === "Closed") &&
-        downPayment
-          ? parseFloat(downPayment)
-          : null,
-      installment_plan:
-        (targetStatus === "Negotiation" || targetStatus === "Closed") &&
-        paymentType === "progressive" &&
-        installmentPlan
-          ? installmentPlan
-          : null,
-      memo:
-        (targetStatus === "Negotiation" || targetStatus === "Closed") && memo
-          ? memo
-          : null,
-    };
+      // الاحتفاظ بآخر رابط إيصال في حقل الجدول الأساسي للتوافق
+      const primaryReceiptUrl =
+        uploadedReceiptUrls.length > 0
+          ? uploadedReceiptUrls[uploadedReceiptUrls.length - 1]
+          : receiptUrl;
 
-    try {
+      const apartmentLabels = selectedUnits.map((u) => u.label).join(" | ");
+      const unitKeys = selectedUnits.map((u) => u.key).join(" | ");
+
+      const finalSource =
+        clientSource === "Other" ? customSource.trim() : clientSource;
+
+      const leadPayload: any = {
+        name: clientName,
+        phone: fullPhone,
+        source: finalSource,
+        apartment_id: apartmentLabels || null,
+        unit_key: unitKeys || null,
+        project_id: selectedProjectId,
+        marketer_id: currentMarketer?.id,
+        marketer_name: currentMarketer?.name,
+        status: targetStatus,
+        site_visit: siteVisit,
+        office_visit: officeVisit,
+        site_visit_date: siteVisit ? siteVisitDate : null,
+        office_visit_date: officeVisit ? officeVisitDate : null,
+        cpo: uploadedCpoUrl || null,
+        receipt_url: primaryReceiptUrl || null,
+        payment_type:
+          targetStatus === "Negotiation" || targetStatus === "Closed"
+            ? paymentType
+            : null,
+        total_payment:
+          (targetStatus === "Negotiation" || targetStatus === "Closed") &&
+          totalPayment
+            ? parseFloat(totalPayment)
+            : null,
+        down_payment:
+          (targetStatus === "Negotiation" || targetStatus === "Closed") &&
+          downPayment
+            ? parseFloat(downPayment)
+            : null,
+        installment_plan:
+          (targetStatus === "Negotiation" || targetStatus === "Closed") &&
+          paymentType === "progressive" &&
+          installmentPlan
+            ? installmentPlan
+            : null,
+        memo:
+          (targetStatus === "Negotiation" || targetStatus === "Closed") && memo
+            ? memo
+            : null,
+      };
+
       let savedLeadId = editingLeadId;
 
       if (editingLeadId) {
@@ -1300,6 +1309,28 @@ export function MarketerDashboard() {
           ),
         );
       } else {
+        // 🛡️ فحص منع التكرار: إذا تم حفظ نفس الرقم في نفس المشروع خلال آخر دقيقتين
+        const twoMinutesAgo = new Date(
+          Date.now() - 2 * 60 * 1000,
+        ).toISOString();
+
+        const { data: recentDuplicates } = await supabase
+          .from("leads")
+          .select("id")
+          .eq("phone", fullPhone)
+          .eq("project_id", selectedProjectId)
+          .gte("created_at", twoMinutesAgo)
+          .limit(1);
+
+        if (recentDuplicates && recentDuplicates.length > 0) {
+          alert("⚠️ This client was already saved just now!");
+          if (currentMarketer) {
+            fetchLeadsForMarketer(currentMarketer.id, currentMarketer.name);
+          }
+          resetForm();
+          return;
+        }
+
         const { data: leadData, error: leadError } = await supabase
           .from("leads")
           .insert([leadPayload])
@@ -1410,13 +1441,11 @@ export function MarketerDashboard() {
 
           if (invokeError) {
             console.error("Supabase Invoke Error:", invokeError);
-            // 🔴 عرض رسالة تنبيه واضحة لك لمعرفة نوع الخطأ الذي يمنع وصول الإيميل
             alert(
               `⚠️ Warning: Lead saved, but failed to send email notification to Admin. Error: ${invokeError.message}`,
             );
           } else {
             console.log("Edge Function Response:", invokeData);
-            // إذا فشلت Edge Function داخلياً دون أن ترمي خطأ (مثال: خطأ من Resend)
             if (invokeData && invokeData.error) {
               alert(
                 `⚠️ Warning: Email notification failed at Resend API. Error: ${invokeData.error.message || invokeData.error}`,
@@ -1439,6 +1468,10 @@ export function MarketerDashboard() {
       resetForm();
     } catch (err: any) {
       alert(`❌ Unexpected Error: ${err.message}`);
+    } finally {
+      // 🔓 فك القفل دائماً سواء نجح الحفظ أو فشل
+      isSavingLeadRef.current = false;
+      setIsSavingLead(false);
     }
   };
 
@@ -2766,17 +2799,21 @@ export function MarketerDashboard() {
 
                 <button
                   type="submit"
-                  disabled={uploadingCpo || uploadingReceipt}
-                  className="w-full font-bold py-3.5 sm:py-2.5 rounded-xl sm:rounded text-xs text-white hover:text-white transition bg-[#00474b] hover:bg-[#00383b] active:scale-[0.99] shadow-sm mt-2 disabled:opacity-50 touch-manipulation"
+                  disabled={isSavingLead || uploadingCpo || uploadingReceipt}
+                  className="w-full font-bold py-3.5 sm:py-2.5 rounded-xl sm:rounded text-xs text-white hover:text-white transition bg-[#00474b] hover:bg-[#00383b] active:scale-[0.99] shadow-sm mt-2 disabled:opacity-50 disabled:cursor-not-allowed touch-manipulation"
                   style={{ color: "#ffffff" }}
                 >
                   {uploadingCpo
-                    ? "Uploading CPO..."
+                    ? "⏳ Uploading CPO..."
                     : uploadingReceipt
-                      ? `Uploading ${receiptFiles.length} Receipt(s)...`
-                      : editingLeadId
-                        ? `Update Lead Record`
-                        : `Save Lead as "${actionStatus}"`}
+                      ? `⏳ Uploading ${receiptFiles.length} Receipt(s)...`
+                      : isSavingLead
+                        ? editingLeadId
+                          ? "⏳ Updating Lead..."
+                          : "⏳ Saving Lead..."
+                        : editingLeadId
+                          ? `Update Lead Record`
+                          : `Save Lead as "${actionStatus}"`}
                 </button>
               </form>
             </div>
