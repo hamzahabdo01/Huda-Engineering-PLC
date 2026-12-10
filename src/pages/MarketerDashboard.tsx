@@ -2643,7 +2643,7 @@ export function MarketerDashboard() {
 
                     <div>
                       <label className="block text-[10px] font-bold text-gray-700 mb-0.5">
-                        Total Payment ($)
+                        Total Payment (ETB)
                       </label>
                       <input
                         type="number"
@@ -2656,7 +2656,7 @@ export function MarketerDashboard() {
 
                     <div>
                       <label className="block text-[10px] font-bold text-gray-700 mb-0.5">
-                        Down Payment ($)
+                        Down Payment (ETB)
                       </label>
                       <input
                         type="number"
@@ -2751,7 +2751,7 @@ export function MarketerDashboard() {
                     {/* المبلغ الإجمالي */}
                     <div>
                       <label className="block text-[10px] font-bold text-gray-700 mb-0.5">
-                        Total Payment ($)
+                        Total Payment (ETB)
                       </label>
                       <input
                         type="number"
@@ -2765,7 +2765,7 @@ export function MarketerDashboard() {
                     {/* الدفعة الأولى */}
                     <div>
                       <label className="block text-[10px] font-bold text-gray-700 mb-0.5">
-                        Down Payment ($)
+                        Down Payment (ETB)
                       </label>
                       <input
                         type="number"
