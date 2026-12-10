@@ -106,6 +106,25 @@ export interface SelectedUnit {
   details: UnitType;
 }
 
+const isFullFinishStatus = (status?: string | null): boolean =>
+  (status || "").toLowerCase().includes("full finish");
+
+const getBaseStatus = (status?: string | null): string => {
+  const clean = (status || "").toLowerCase().trim();
+  if (!clean) return "unavailable";
+  if (clean === "full finish") return "available";
+  return clean.split("|")[0].trim();
+};
+
+const buildMatrixStatus = (
+  baseStatus: string,
+  isFullFinish: boolean,
+): string => {
+  if (!isFullFinish) return baseStatus;
+  if (baseStatus === "available") return "Full Finish";
+  return `${baseStatus}|Full Finish`;
+};
+
 // قائمة الدول ومفاتيح الاتصال
 const COUNTRY_CODES = [
   { code: "+251", label: "🇪🇹 Ethiopia (+251)" },

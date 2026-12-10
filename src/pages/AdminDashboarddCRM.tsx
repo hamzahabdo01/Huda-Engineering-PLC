@@ -1435,32 +1435,78 @@ export function AdminDashboardd() {
                     </span>
                   </p>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      onClick={() => handleExplicitStatusChange("available")}
-                      className="bg-[#00b050] text-white py-1.5 rounded text-[10px] font-bold shadow-sm hover:opacity-90 transition"
-                    >
-                      🟢 Available
-                    </button>
-                    <button
-                      onClick={() => handleExplicitStatusChange("reserved")}
-                      className="bg-[#f2b827] text-black py-1.5 rounded text-[10px] font-bold shadow-sm hover:opacity-90 transition"
-                    >
-                      🟡 Reserved
-                    </button>
-                    <button
-                      onClick={() => handleExplicitStatusChange("unavailable")}
-                      className="bg-[#ff0000] text-white py-1.5 rounded text-[10px] font-bold shadow-sm hover:opacity-90 transition"
-                    >
-                      🔴 Sold/Off
-                    </button>
-                    <button
-                      onClick={() => handleExplicitStatusChange("Full Finish")}
-                      className="bg-blue-600 text-white py-1.5 rounded text-[10px] font-bold shadow-sm hover:bg-blue-700 transition"
-                    >
-                      🔵 Full Finish
-                    </button>
-                  </div>
+                  {(() => {
+                    const activeStatus = matrix[activeCellKey] || "unavailable";
+                    const activeIsFF = isFullFinishStatus(activeStatus);
+                    const activeBase = getBaseStatus(activeStatus);
+
+                    return (
+                      <>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            onClick={() =>
+                              handleExplicitStatusChange("available")
+                            }
+                            className="bg-[#00b050] text-white py-1.5 rounded text-[10px] font-bold shadow-sm hover:opacity-90 transition"
+                          >
+                            🟢 Available
+                          </button>
+                          <button
+                            onClick={() =>
+                              handleExplicitStatusChange("Full Finish")
+                            }
+                            className="bg-blue-600 text-white py-1.5 rounded text-[10px] font-bold shadow-sm hover:bg-blue-700 transition"
+                          >
+                            🔵 Full Finish
+                          </button>
+                          <button
+                            onClick={() =>
+                              handleExplicitStatusChange(
+                                buildMatrixStatus("reserved", activeIsFF),
+                              )
+                            }
+                            className="bg-[#f2b827] text-black py-1.5 rounded text-[10px] font-bold shadow-sm hover:opacity-90 transition"
+                          >
+                            🟡 Reserved
+                          </button>
+                          <button
+                            onClick={() =>
+                              handleExplicitStatusChange(
+                                buildMatrixStatus("unavailable", activeIsFF),
+                              )
+                            }
+                            className="bg-[#ff0000] text-white py-1.5 rounded text-[10px] font-bold shadow-sm hover:opacity-90 transition"
+                          >
+                            🔴 Sold/Off
+                          </button>
+                        </div>
+
+                        {[
+                          "available",
+                          "reserved",
+                          "unavailable",
+                          "pending",
+                        ].includes(activeBase) && (
+                          <label className="flex items-center gap-2 bg-blue-50 border border-blue-200 px-2.5 py-1.5 rounded cursor-pointer text-[11px] font-bold text-blue-900">
+                            <input
+                              type="checkbox"
+                              checked={activeIsFF}
+                              onChange={(e) =>
+                                handleExplicitStatusChange(
+                                  buildMatrixStatus(
+                                    activeBase,
+                                    e.target.checked,
+                                  ),
+                                )
+                              }
+                              className="w-3.5 h-3.5 accent-blue-600 cursor-pointer"
+                            />
+                            🔵 Mark this unit as Full Finish
+                          </label>
+                        )}
+                      </>
+                    );
+                  })()}
 
                   <div className="grid grid-cols-3 gap-2 pt-1 border-t border-amber-200">
                     <button
@@ -1586,6 +1632,8 @@ export function AdminDashboardd() {
                         </td>
                         {unitTypes.map((ut) => {
                           const key = `${f.floor_name}__${ut.id}`;
+                          const status = matrix[key] || "unavailable";
+                          const isActive = activeCellKey === key;
                           const baseStatus = getBaseStatus(status);
                           const isFF = isFullFinishStatus(status);
 
