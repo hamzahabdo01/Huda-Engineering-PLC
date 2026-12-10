@@ -107,6 +107,25 @@ export interface MarketerAccount {
   created_at?: string;
 }
 
+const isFullFinishStatus = (status?: string | null): boolean =>
+  (status || "").toLowerCase().includes("full finish");
+
+const getBaseStatus = (status?: string | null): string => {
+  const clean = (status || "").toLowerCase().trim();
+  if (!clean) return "unavailable";
+  if (clean === "full finish") return "available";
+  return clean.split("|")[0].trim();
+};
+
+const buildMatrixStatus = (
+  baseStatus: string,
+  isFullFinish: boolean,
+): string => {
+  if (!isFullFinish) return baseStatus;
+  if (baseStatus === "available") return "Full Finish";
+  return `${baseStatus}|Full Finish`;
+};
+
 function getOrdinalPaymentName(index: number): string {
   const suffixes = ["th", "st", "nd", "rd"];
   const v = index % 100;
@@ -480,12 +499,26 @@ export function AdminDashboardd() {
             const floorName = parts[0];
             const unitTypeId = parts[1];
 
+            const { data: existingCell } = await supabase
+              .from("srm_matrix_cells")
+              .select("status")
+              .eq("project_id", client.project_id)
+              .eq("floor_name", floorName)
+              .eq("unit_type_id", unitTypeId)
+              .maybeSingle();
+
+            const wasFullFinish = isFullFinishStatus(existingCell?.status);
+            const finalMatrixStatus = buildMatrixStatus(
+              targetMatrixStatus,
+              wasFullFinish,
+            );
+
             await supabase.from("srm_matrix_cells").upsert(
               {
                 project_id: client.project_id,
                 floor_name: floorName,
                 unit_type_id: unitTypeId,
-                status: targetMatrixStatus,
+                status: finalMatrixStatus,
                 updated_at: new Date().toISOString(),
               },
               { onConflict: "project_id,floor_name,unit_type_id" },
@@ -887,15 +920,21 @@ export function AdminDashboardd() {
   const handleCellClick = (floorName: string, unitTypeId: string) => {
     const key = `${floorName}__${unitTypeId}`;
     const currentStatus = matrix[key] || "unavailable";
+    const baseStatus = getBaseStatus(currentStatus);
+    const isFF = isFullFinishStatus(currentStatus);
 
-    let nextStatus: UnitStatus = "available";
-    if (currentStatus === "available") nextStatus = "reserved";
-    else if (currentStatus === "reserved") nextStatus = "unavailable";
-    else if (currentStatus === "unavailable") nextStatus = "available";
-    else nextStatus = "available";
+    let nextBase: UnitStatus = "available";
+    if (baseStatus === "available") nextBase = "reserved";
+    else if (baseStatus === "reserved") nextBase = "unavailable";
+    else if (baseStatus === "unavailable") nextBase = "available";
+    else nextBase = "available";
+
+    const nextStatus = buildMatrixStatus(nextBase, isFF);
 
     setActiveCellKey(key);
-    if (!["available", "reserved", "unavailable"].includes(currentStatus)) {
+    if (
+      !["available", "reserved", "unavailable", "pending"].includes(baseStatus)
+    ) {
       setCustomCellText(currentStatus);
     } else {
       setCustomCellText("");
@@ -1152,9 +1191,9 @@ export function AdminDashboardd() {
   floors.forEach((f) => {
     unitTypes.forEach((ut) => {
       const key = `${f.floor_name}__${ut.id}`;
-      const st = matrix[key] || "unavailable";
-      if (st === "available") availableCount++;
-      else if (st === "reserved") reservedCount++;
+      const baseSt = getBaseStatus(matrix[key] || "unavailable");
+      if (baseSt === "available") availableCount++;
+      else if (baseSt === "reserved") reservedCount++;
       else unavailableCount++;
     });
   });
@@ -1396,7 +1435,7 @@ export function AdminDashboardd() {
                     </span>
                   </p>
 
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 gap-2">
                     <button
                       onClick={() => handleExplicitStatusChange("available")}
                       className="bg-[#00b050] text-white py-1.5 rounded text-[10px] font-bold shadow-sm hover:opacity-90 transition"
@@ -1414,6 +1453,12 @@ export function AdminDashboardd() {
                       className="bg-[#ff0000] text-white py-1.5 rounded text-[10px] font-bold shadow-sm hover:opacity-90 transition"
                     >
                       🔴 Sold/Off
+                    </button>
+                    <button
+                      onClick={() => handleExplicitStatusChange("Full Finish")}
+                      className="bg-blue-600 text-white py-1.5 rounded text-[10px] font-bold shadow-sm hover:bg-blue-700 transition"
+                    >
+                      🔵 Full Finish
                     </button>
                   </div>
 
@@ -1541,24 +1586,56 @@ export function AdminDashboardd() {
                         </td>
                         {unitTypes.map((ut) => {
                           const key = `${f.floor_name}__${ut.id}`;
-                          const status = matrix[key] || "unavailable";
-                          const isActive = activeCellKey === key;
+                          const baseStatus = getBaseStatus(status);
+                          const isFF = isFullFinishStatus(status);
 
                           let bgClass = "bg-[#ff0000] text-white";
                           let cellContent: React.ReactNode = null;
 
-                          if (status === "available") {
-                            bgClass = "bg-[#00b050] text-black";
-                            cellContent = "🟢";
-                          } else if (status === "reserved") {
+                          if (baseStatus === "available") {
+                            if (isFF) {
+                              bgClass = "bg-blue-600 text-white font-extrabold";
+                              cellContent = "FULL FINISH";
+                            } else {
+                              bgClass = "bg-[#00b050] text-black";
+                              cellContent = "🟢";
+                            }
+                          } else if (baseStatus === "reserved") {
                             bgClass = "bg-[#f2b827] text-black";
-                            cellContent = "🟡";
-                          } else if (status === "unavailable") {
+                            cellContent = (
+                              <div className="flex flex-col items-center leading-tight">
+                                <span>{isFF ? "RESERVED" : "🟡"}</span>
+                                {isFF && (
+                                  <span className="text-[9px] bg-blue-600 text-white px-1 py-0.5 rounded mt-0.5">
+                                    FULL FINISH
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          } else if (baseStatus === "unavailable") {
                             bgClass = "bg-[#ff0000] text-white";
-                            cellContent = "🔴";
-                          } else if (status.toLowerCase() === "pending") {
+                            cellContent = (
+                              <div className="flex flex-col items-center leading-tight">
+                                <span>{isFF ? "SOLD" : "🔴"}</span>
+                                {isFF && (
+                                  <span className="text-[9px] bg-blue-600 text-white px-1 py-0.5 rounded mt-0.5">
+                                    FULL FINISH
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          } else if (baseStatus === "pending") {
                             bgClass = "bg-gray-400 text-white font-extrabold";
-                            cellContent = "PENDING";
+                            cellContent = (
+                              <div className="flex flex-col items-center leading-tight">
+                                <span>PENDING</span>
+                                {isFF && (
+                                  <span className="text-[9px] bg-blue-600 text-white px-1 py-0.5 rounded mt-0.5">
+                                    FULL FINISH
+                                  </span>
+                                )}
+                              </div>
+                            );
                           } else {
                             bgClass = "bg-[#ff0000] text-white font-extrabold";
                             cellContent = status;

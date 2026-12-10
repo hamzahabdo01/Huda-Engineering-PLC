@@ -1060,9 +1060,9 @@ export function MarketerDashboard() {
     const key = `${floorName}___${unitType.id}`;
     const formattedFloor = formatFloorName(floorName);
     const label = `${formattedFloor} [${unitType.title} (${unitType.area}m²)]`;
-    const statusLower = (status || "").toLowerCase().trim();
+    const statusLower = getBaseStatus(status);
 
-    if (statusLower === "available") {
+    if (statusLower === "available" || statusLower === "full finish") {
       setSelectedUnits((prev) => {
         const exists = prev.some((u) => u.key === key);
         if (exists) {
@@ -1383,7 +1383,7 @@ export function MarketerDashboard() {
       }
 
       if (selectedUnits.length > 0 && targetStatus !== "New") {
-        const newCellStatus =
+        const baseCellStatus =
           targetStatus === "Request for Qualification"
             ? "pending"
             : targetStatus === "Closed"
@@ -1391,12 +1391,21 @@ export function MarketerDashboard() {
               : "reserved";
 
         for (const unit of selectedUnits) {
+          const currentCellStatus =
+            matrix[`${unit.floorName.trim()}___${unit.unitTypeId}`] ||
+            matrix[`${unit.floorName}___${unit.unitTypeId}`] ||
+            "";
+          const finalCellStatus = buildMatrixStatus(
+            baseCellStatus,
+            isFullFinishStatus(currentCellStatus),
+          );
+
           await supabase.from("srm_matrix_cells").upsert(
             {
               project_id: selectedProjectId,
               floor_name: unit.floorName,
               unit_type_id: unit.unitTypeId,
-              status: newCellStatus,
+              status: finalCellStatus,
               updated_at: new Date().toISOString(),
             },
             { onConflict: "project_id,floor_name,unit_type_id" },
@@ -2152,9 +2161,8 @@ export function MarketerDashboard() {
                             matrix[`${floorObj.floor_name}___${ut.title}`] ||
                             "unavailable";
 
-                          const statusLower = (rawStatus || "")
-                            .toLowerCase()
-                            .trim();
+                          const baseStatus = getBaseStatus(rawStatus);
+                          const isFF = isFullFinishStatus(rawStatus);
                           const isSelected = selectedUnits.some(
                             (u) => u.key === `${fName}___${utId}`,
                           );
@@ -2163,35 +2171,64 @@ export function MarketerDashboard() {
                             "bg-[#d92525] text-white cursor-not-allowed";
                           let cellContent: React.ReactNode = null;
 
-                          if (statusLower === "available") {
-                            bgClass =
-                              "bg-[#00b050] hover:bg-emerald-600 active:bg-emerald-700 cursor-pointer text-white";
+                          if (baseStatus === "available") {
+                            bgClass = isFF
+                              ? "bg-blue-600 hover:bg-blue-700 active:bg-blue-800 cursor-pointer text-white font-extrabold"
+                              : "bg-[#00b050] hover:bg-emerald-600 active:bg-emerald-700 cursor-pointer text-white";
+
                             if (isSelected) {
                               cellContent = (
-                                <span className="text-[9px] bg-black text-amber-300 px-1.5 py-0.5 rounded font-black shadow inline-block">
-                                  ✓ Selected
+                                <div className="flex flex-col items-center leading-tight">
+                                  <span className="text-[9px] bg-black text-amber-300 px-1.5 py-0.5 rounded font-black shadow inline-block">
+                                    ✓ Selected
+                                  </span>
+                                  {isFF && (
+                                    <span className="text-[8px] mt-0.5">
+                                      FULL FINISH
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            } else if (isFF) {
+                              cellContent = (
+                                <span className="text-[10px] uppercase">
+                                  FULL FINISH
                                 </span>
                               );
                             }
-                          } else if (statusLower === "pending") {
+                          } else if (baseStatus === "pending") {
                             bgClass =
                               "bg-gray-400 hover:bg-gray-500 text-white font-bold cursor-not-allowed";
                             cellContent = (
-                              <span className="text-[10px] uppercase">
-                                PENDING
-                              </span>
+                              <div className="flex flex-col items-center leading-tight">
+                                <span className="text-[10px] uppercase">
+                                  PENDING
+                                </span>
+                                {isFF && (
+                                  <span className="text-[8px] bg-blue-600 text-white px-1 py-0.5 rounded mt-0.5 font-extrabold">
+                                    FULL FINISH
+                                  </span>
+                                )}
+                              </div>
                             );
-                          } else if (statusLower === "reserved") {
+                          } else if (baseStatus === "reserved") {
                             bgClass =
                               "bg-[#f2b827] hover:bg-amber-500 cursor-pointer text-black font-semibold";
                             cellContent = (
-                              <span className="text-[10px] uppercase">
-                                RESERVED
-                              </span>
+                              <div className="flex flex-col items-center leading-tight">
+                                <span className="text-[10px] uppercase">
+                                  RESERVED
+                                </span>
+                                {isFF && (
+                                  <span className="text-[8px] bg-blue-600 text-white px-1 py-0.5 rounded mt-0.5 font-extrabold">
+                                    FULL FINISH
+                                  </span>
+                                )}
+                              </div>
                             );
                           } else if (
-                            statusLower === "shop" ||
-                            statusLower === "business"
+                            baseStatus === "shop" ||
+                            baseStatus === "business"
                           ) {
                             bgClass =
                               "bg-[#d92525] text-white font-bold cursor-not-allowed";
@@ -2201,12 +2238,21 @@ export function MarketerDashboard() {
                               </span>
                             );
                           } else if (
-                            statusLower === "unavailable" ||
+                            baseStatus === "unavailable" ||
                             !rawStatus
                           ) {
                             bgClass =
                               "bg-[#d92525] text-white cursor-not-allowed";
-                            cellContent = null;
+                            cellContent = isFF ? (
+                              <div className="flex flex-col items-center leading-tight">
+                                <span className="text-[10px] font-bold uppercase">
+                                  SOLD
+                                </span>
+                                <span className="text-[8px] bg-blue-600 text-white px-1 py-0.5 rounded mt-0.5 font-extrabold">
+                                  FULL FINISH
+                                </span>
+                              </div>
+                            ) : null;
                           } else {
                             bgClass =
                               "bg-[#d92525] text-white font-extrabold text-[10px] uppercase cursor-not-allowed";
