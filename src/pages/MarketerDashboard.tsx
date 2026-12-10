@@ -435,6 +435,26 @@ export function MarketerDashboard() {
     return "New";
   };
 
+  const formatCurrencyInput = (value: string | number): string => {
+    const str = String(value)
+      .replace(/,/g, "")
+      .replace(/[^\d.]/g, "");
+    if (!str) return "";
+    const parts = str.split(".");
+    const integerPart = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    if (parts.length > 1) {
+      return `${integerPart}.${parts.slice(1).join("")}`;
+    }
+    return integerPart;
+  };
+
+  const parseCurrencyValue = (value: string): number | null => {
+    const cleaned = value.replace(/,/g, "").trim();
+    if (!cleaned) return null;
+    const num = parseFloat(cleaned);
+    return isNaN(num) ? null : num;
+  };
+
   const formatCleanPhone = (code: string, phone: string) => {
     const rawNumber = phone.replace(/[^0-9]/g, "").replace(/^0+/, "");
     return {
@@ -989,8 +1009,12 @@ export function MarketerDashboard() {
     setSiteVisitDate(lead.site_visit_date || null);
     setOfficeVisitDate(lead.office_visit_date || null);
     setPaymentType(lead.payment_type || "progressive");
-    setTotalPayment(lead.total_payment ? lead.total_payment.toString() : "");
-    setDownPayment(lead.down_payment ? lead.down_payment.toString() : "");
+    setTotalPayment(
+      lead.total_payment ? formatCurrencyInput(lead.total_payment) : "",
+    );
+    setDownPayment(
+      lead.down_payment ? formatCurrencyInput(lead.down_payment) : "",
+    );
     setInstallmentPlan(lead.installment_plan || "");
     setMemo(lead.memo || "");
     setCpoUrl(lead.cpo || "");
@@ -1277,12 +1301,12 @@ export function MarketerDashboard() {
         total_payment:
           (targetStatus === "Negotiation" || targetStatus === "Closed") &&
           totalPayment
-            ? parseFloat(totalPayment)
+            ? parseCurrencyValue(totalPayment)
             : null,
         down_payment:
           (targetStatus === "Negotiation" || targetStatus === "Closed") &&
           downPayment
-            ? parseFloat(downPayment)
+            ? parseCurrencyValue(downPayment)
             : null,
         installment_plan:
           (targetStatus === "Negotiation" || targetStatus === "Closed") &&
@@ -2646,10 +2670,13 @@ export function MarketerDashboard() {
                         Total Payment (ETB)
                       </label>
                       <input
-                        type="number"
-                        placeholder="Agreed Total Payment"
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="e.g. 5,000,000"
                         value={totalPayment}
-                        onChange={(e) => setTotalPayment(e.target.value)}
+                        onChange={(e) =>
+                          setTotalPayment(formatCurrencyInput(e.target.value))
+                        }
                         className="w-full p-2 sm:p-1.5 border border-gray-300 rounded-lg sm:rounded text-base sm:text-xs outline-none focus:border-teal-600"
                       />
                     </div>
@@ -2659,10 +2686,13 @@ export function MarketerDashboard() {
                         Down Payment (ETB)
                       </label>
                       <input
-                        type="number"
-                        placeholder="Down Payment Amount"
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="e.g. 1,000,000"
                         value={downPayment}
-                        onChange={(e) => setDownPayment(e.target.value)}
+                        onChange={(e) =>
+                          setDownPayment(formatCurrencyInput(e.target.value))
+                        }
                         className="w-full p-2 sm:p-1.5 border border-gray-300 rounded-lg sm:rounded text-base sm:text-xs outline-none focus:border-teal-600"
                       />
                     </div>
