@@ -538,6 +538,26 @@ export function AdminDashboardd() {
     }
   };
 
+  const handleDeleteClient = async (clientId: string, clientName: string) => {
+    const confirmDelete = window.confirm(
+      `⚠️ Are you sure you want to delete the client "${clientName}"?`,
+    );
+    if (!confirmDelete) return;
+
+    const { error } = await supabase.from("leads").delete().eq("id", clientId);
+
+    if (error) {
+      console.error("Error deleting client:", error);
+      alert("Error deleting client: " + error.message);
+      return;
+    }
+
+    setMarketerClients((prev) => prev.filter((c) => c.id !== clientId));
+    if (selectedClientForPayment?.id === clientId) {
+      setSelectedClientForPayment(null);
+    }
+  };
+
   const formatStorageUrl = (filePath: string): string => {
     const cleanFile = filePath.trim();
     if (
@@ -2539,7 +2559,10 @@ export function AdminDashboardd() {
                       currentStatus === "request for qualification";
 
                     return (
-                      <tr key={client.id} className="border-b hover:bg-gray-50">
+                      <tr
+                        key={client.id}
+                        className="border-b hover:bg-gray-50 group"
+                      >
                         <td className="p-3 border font-bold text-blue-800">
                           {client.marketer_name ||
                             client.marketerName ||
@@ -2758,7 +2781,7 @@ export function AdminDashboardd() {
                           )}
                         </td>
 
-                        <td className="p-3 border text-gray-500 whitespace-nowrap">
+                        <td className="p-3 pr-9 border text-gray-500 whitespace-nowrap relative">
                           {client.created_at
                             ? new Date(client.created_at).toLocaleString(
                                 "en-US",
@@ -2772,6 +2795,22 @@ export function AdminDashboardd() {
                                 },
                               )
                             : "-"}
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleDeleteClient(
+                                client.id,
+                                client.name ||
+                                  client.client_name ||
+                                  "this client",
+                              )
+                            }
+                            className="text-red-600 hover:text-white hover:bg-red-600 font-bold px-1.5 py-0.5 rounded transition opacity-0 group-hover:opacity-100 absolute right-2 top-1/2 -translate-y-1/2"
+                            title="Delete this client"
+                          >
+                            ✕
+                          </button>
                         </td>
                       </tr>
                     );
