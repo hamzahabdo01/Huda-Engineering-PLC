@@ -558,6 +558,29 @@ export function AdminDashboardd() {
     }
   };
 
+  const handleDeletePricingRecord = async (
+    clientId: string,
+    clientName: string,
+  ) => {
+    const confirmDelete = window.confirm(
+      `⚠️ Are you sure you want to delete the payment/pricing record for "${clientName}"?`,
+    );
+    if (!confirmDelete) return;
+
+    const { error } = await supabase.from("leads").delete().eq("id", clientId);
+
+    if (error) {
+      console.error("Error deleting pricing record:", error);
+      alert("Error deleting record: " + error.message);
+      return;
+    }
+
+    setMarketerClients((prev) => prev.filter((c) => c.id !== clientId));
+    if (selectedClientForPayment?.id === clientId) {
+      setSelectedClientForPayment(null);
+    }
+  };
+
   const formatStorageUrl = (filePath: string): string => {
     const cleanFile = filePath.trim();
     if (
@@ -790,6 +813,41 @@ export function AdminDashboardd() {
     } finally {
       setIsSavingPayment(false);
     }
+  };
+
+  const handleDeletePayment = async (
+    paymentId: string,
+    paymentName: string,
+  ) => {
+    if (!selectedClientForPayment) return;
+
+    const confirmDelete = window.confirm(
+      `⚠️ Are you sure you want to delete "${paymentName}"?`,
+    );
+    if (!confirmDelete) return;
+
+    const { error } = await supabase
+      .from("payments")
+      .delete()
+      .eq("id", paymentId);
+
+    if (error) {
+      console.error("Error deleting payment:", error);
+      alert("Error deleting payment: " + error.message);
+      return;
+    }
+
+    setClientPayments((prev) => prev.filter((p) => p.id !== paymentId));
+    setMarketerClients((prev) =>
+      prev.map((c) =>
+        c.id === selectedClientForPayment.id
+          ? {
+              ...c,
+              payments: (c.payments || []).filter((p) => p.id !== paymentId),
+            }
+          : c,
+      ),
+    );
   };
 
   const getOrdinalFloorName = (num: number): string => {
@@ -1904,7 +1962,7 @@ export function AdminDashboardd() {
                       <tr
                         key={client.id}
                         onClick={() => setSelectedClientForPayment(client)}
-                        className="border-b hover:bg-indigo-50/60 cursor-pointer transition"
+                        className="border-b hover:bg-indigo-50/60 cursor-pointer transition group"
                         title="Click to view installment schedule and add payments"
                       >
                         <td className="p-3 border font-bold text-gray-800">
@@ -1969,12 +2027,29 @@ export function AdminDashboardd() {
                         <td className="p-3 border font-bold text-gray-700">
                           {client.marketer_name || client.marketerName || "—"}
                         </td>
-                        <td className="p-3 border text-gray-500 whitespace-nowrap">
+                        <td className="p-3 pr-9 border text-gray-500 whitespace-nowrap relative">
                           {client.created_at
                             ? new Date(client.created_at).toLocaleDateString(
                                 "en-US",
                               )
                             : "—"}
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeletePricingRecord(
+                                client.id,
+                                client.name ||
+                                  client.client_name ||
+                                  "this client",
+                              );
+                            }}
+                            className="text-red-600 hover:text-white hover:bg-red-600 font-bold px-1.5 py-0.5 rounded transition opacity-0 group-hover:opacity-100 absolute right-2 top-1/2 -translate-y-1/2"
+                            title="Delete this record"
+                          >
+                            ✕
+                          </button>
                         </td>
                       </tr>
                     );
@@ -2122,39 +2197,58 @@ export function AdminDashboardd() {
                                 </td>
                               </tr>
                             ) : (
-                              clientPayments.map((pay, idx) => (
-                                <tr
-                                  key={pay.id || idx}
-                                  className="border-b hover:bg-slate-100"
-                                >
-                                  <td className="p-2.5 border font-extrabold text-purple-900">
-                                    {pay.payment_name ||
-                                      getOrdinalPaymentName(idx + 1)}
-                                  </td>
-                                  <td className="p-2.5 border font-medium text-slate-700">
-                                    {pay.date}
-                                  </td>
-                                  <td className="p-2.5 border font-bold text-emerald-700">
-                                    {Number(pay.amount).toLocaleString()} ETB
-                                  </td>
-                                  <td className="p-2.5 border text-center">
-                                    {pay.receipt_url ? (
-                                      <a
-                                        href={pay.receipt_url}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded font-bold text-[10px] inline-flex items-center gap-1 transition"
+                              clientPayments.map((pay, idx) => {
+                                const displayName =
+                                  pay.payment_name ||
+                                  getOrdinalPaymentName(idx + 1);
+
+                                return (
+                                  <tr
+                                    key={pay.id || idx}
+                                    className="border-b hover:bg-slate-100 group"
+                                  >
+                                    <td className="p-2.5 border font-extrabold text-purple-900">
+                                      {displayName}
+                                    </td>
+                                    <td className="p-2.5 border font-medium text-slate-700">
+                                      {pay.date}
+                                    </td>
+                                    <td className="p-2.5 border font-bold text-emerald-700">
+                                      {Number(pay.amount).toLocaleString()} ETB
+                                    </td>
+                                    <td className="p-2.5 px-7 border text-center relative">
+                                      {pay.receipt_url ? (
+                                        <a
+                                          href={pay.receipt_url}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded font-bold text-[10px] inline-flex items-center gap-1 transition"
+                                        >
+                                          📄 View Receipt
+                                        </a>
+                                      ) : (
+                                        <span className="text-slate-400 italic text-[10px]">
+                                          No Receipt
+                                        </span>
+                                      )}
+
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleDeletePayment(
+                                            pay.id,
+                                            displayName,
+                                          )
+                                        }
+                                        className="text-red-600 hover:text-white hover:bg-red-600 font-bold px-1.5 py-0.5 rounded transition opacity-0 group-hover:opacity-100 absolute right-1.5 top-1/2 -translate-y-1/2"
+                                        title="Delete this payment"
                                       >
-                                        📄 View Receipt
-                                      </a>
-                                    ) : (
-                                      <span className="text-slate-400 italic text-[10px]">
-                                        No Receipt
-                                      </span>
-                                    )}
-                                  </td>
-                                </tr>
-                              ))
+                                        ✕
+                                      </button>
+                                    </td>
+                                  </tr>
+                                );
+                              })
                             )}
                           </tbody>
                         </table>
