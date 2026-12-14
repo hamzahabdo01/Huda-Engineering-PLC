@@ -2007,33 +2007,26 @@ export function AdminDashboardd() {
                 schedules (Click any row to open payment manager)
               </p>
             </div>
-            <button
-              onClick={fetchMarketerClients}
-              className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 border border-gray-300 rounded-lg text-xs font-bold text-gray-700 transition"
-            >
-              🔄 Refresh
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => {
-                setNewClientForm((prev) => ({
-                  ...prev,
-                  project_id: prev.project_id || selectedProjectId,
-                }));
-                setIsAddPricingClientOpen(true);
-              }}
-              className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition shadow-sm"
-            >
-              + Add Client & Plan
-            </button>
-            <button
-              onClick={fetchMarketerClients}
-              className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 border border-gray-300 rounded-lg text-xs font-bold text-gray-700 transition"
-            >
-              🔄 Refresh
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => {
+                  setNewClientForm((prev) => ({
+                    ...prev,
+                    project_id: prev.project_id || selectedProjectId,
+                  }));
+                  setIsAddPricingClientOpen(true);
+                }}
+                className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition shadow-sm"
+              >
+                + Add Client & Plan
+              </button>
+              <button
+                onClick={fetchMarketerClients}
+                className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 border border-gray-300 rounded-lg text-xs font-bold text-gray-700 transition"
+              >
+                🔄 Refresh
+              </button>
+            </div>
           </div>
 
           {/* 👇 شريط البحث والفلترة لقسم الـ Pricing */}
