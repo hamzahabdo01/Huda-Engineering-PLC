@@ -96,6 +96,8 @@ export interface MarketerClient {
   }[];
 }
 
+
+
 export interface MarketerAccount {
   id: string;
   name: string;
@@ -150,6 +152,172 @@ export function AdminDashboardd() {
   const [pricingSubTab, setPricingSubTab] = useState<"full" | "progressive">(
     "full",
   );
+
+  const [isAddPricingClientOpen, setIsAddPricingClientOpen] = useState(false);
+  const [isSavingNewClient, setIsSavingNewClient] = useState(false);
+  const [newClientForm, setNewClientForm] = useState({
+    marketer_name: "",
+    client_name: "",
+    phone: "",
+    project_id: "",
+    apartment_id: "",
+    status: "Closed", // أو "Negotiation" ليظهر مباشرة في جدول Pricing
+    payment_type: "Full Payment" as "Full Payment" | "Progressive Payment",
+    total_payment: "",
+    down_payment: "",
+    installment_plan: "",
+    memo: "",
+  });
+  const [newClientReceiptFile, setNewClientReceiptFile] = useState<File | null>(
+    null,
+  );
+
+  const handleCreatePricingClient = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newClientForm.marketer_name || !newClientForm.client_name) {
+      alert("Please select a marketer and enter client name.");
+      return;
+    }
+
+    setIsSavingNewClient(true);
+    try {
+      let uploadedReceiptUrl: string | null = null;
+
+      // 1. رفع ملف الإيصال إذا تم اختياره
+      if (newClientReceiptFile) {
+        const fileExt = newClientReceiptFile.name.split(".").pop();
+        const filePath = `receipts/${Date.now()}_${Math.random().toString(36).substring(2)}.${fileExt}`;
+
+        const { data: uploadData, error: uploadError } = await supabase.storage
+          .from("receipts")
+          .upload(filePath, newClientReceiptFile);
+
+        if (!uploadError && uploadData) {
+          const { data: pubData } = supabase.storage
+            .from("receipts")
+            .getPublicUrl(filePath);
+          uploadedReceiptUrl = pubData.publicUrl;
+        }
+      }
+
+      const selectedProj = projects.find(
+        (p) => p.id === (newClientForm.project_id || selectedProjectId),
+      );
+      const matchedMarketer = marketerAccounts.find(
+        (m) => m.name === newClientForm.marketer_name,
+      );
+
+      const totalNum = newClientForm.total_payment
+        ? Number(newClientForm.total_payment.replace(/,/g, ""))
+        : null;
+      const downNum = newClientForm.down_payment
+        ? Number(newClientForm.down_payment.replace(/,/g, ""))
+        : null;
+
+      // 2. إدخال العميل في جدول leads
+      const { data: insertedLead, error: leadError } = await supabase
+        .from("leads")
+        .insert([
+          {
+            marketer_name: newClientForm.marketer_name,
+            marketer_type: matchedMarketer?.marketer_type || "Standard",
+            name: newClientForm.client_name.trim(),
+            phone: newClientForm.phone.trim() || "-",
+            project_id: selectedProj?.id || null,
+            project_name: selectedProj?.name || selectedProj?.title || "-",
+            apartment_id: newClientForm.apartment_id.trim() || "-",
+            status: newClientForm.status,
+            source: "Admin Entry",
+            payment_type: newClientForm.payment_type,
+            total_payment: totalNum,
+            down_payment: downNum,
+            installment_plan:
+              newClientForm.payment_type === "Full Payment"
+                ? "Full Cash"
+                : newClientForm.installment_plan.trim() || null,
+            memo: newClientForm.memo.trim() || null,
+            receipt_url: uploadedReceiptUrl,
+            receipt_status: uploadedReceiptUrl ? "approved" : null,
+          },
+        ])
+        .select()
+        .single();
+
+      if (leadError) {
+        alert("Error saving client: " + leadError.message);
+        return;
+      }
+
+      // 3. ربط الإيصال بجدول receipts إن وُجد
+      if (insertedLead && uploadedReceiptUrl) {
+        await supabase.from("receipts").insert([
+          {
+            lead_id: insertedLead.id,
+            receipt_url: uploadedReceiptUrl,
+            upload_date: new Date().toISOString(),
+            status: "approved",
+          },
+        ]);
+      }
+
+      const chosenFloor = modalProjectFloors.find(
+        (f) => f.floor_name === selectedFloorName,
+      );
+      const chosenUnitType = modalProjectUnitTypes.find(
+        (ut) => ut.id === selectedUnitTypeId,
+      );
+
+      const formattedApartmentLabel =
+        chosenFloor && chosenUnitType
+          ? `${chosenFloor.floor_name} [${chosenUnitType.title} (${chosenUnitType.area}m²)]`
+          : newClientForm.apartment_id.trim() || "-";
+
+      const unitKey =
+        chosenFloor && chosenUnitType
+          ? `${chosenFloor.floor_name}___${chosenUnitType.id}`
+          : undefined;
+
+      // 4. تسجيل المقدم كأول دفعة في payments إن وُجد
+      if (insertedLead && downNum && downNum > 0) {
+        await supabase.from("payments").insert([
+          {
+            lead_id: insertedLead.id,
+            payment_name: "1st Payment",
+            date: new Date().toISOString().split("T")[0],
+            amount: downNum,
+            receipt_url: uploadedReceiptUrl,
+          },
+        ]);
+      }
+
+      await fetchMarketerClients();
+      setIsAddPricingClientOpen(false);
+      setNewClientForm({
+        marketer_name: "",
+        client_name: "",
+        phone: "",
+        project_id: selectedProjectId,
+        apartment_id: "",
+        status: "Closed",
+        payment_type: "Full Payment",
+        total_payment: "",
+        down_payment: "",
+        installment_plan: "",
+        memo: "",
+      });
+      setNewClientReceiptFile(null);
+      alert("✅ Client and payment details added successfully!");
+    } finally {
+      setIsSavingNewClient(false);
+    }
+  };
+
+  const [modalProjectFloors, setModalProjectFloors] = useState<Floor[]>([]);
+  const [modalProjectUnitTypes, setModalProjectUnitTypes] = useState<
+    UnitType[]
+  >([]);
+  const [selectedFloorName, setSelectedFloorName] = useState<string>("");
+  const [selectedUnitTypeId, setSelectedUnitTypeId] = useState<string>("");
 
   // Filter states for Pricing
   const [pricingSearch, setPricingSearch] = useState<string>("");
@@ -265,6 +433,34 @@ export function AdminDashboardd() {
       supabase.removeChannel(channel);
     };
   }, [selectedProjectId]);
+
+  useEffect(() => {
+    if (!isAddPricingClientOpen) return;
+    const targetProjectId = newClientForm.project_id || selectedProjectId;
+    if (!targetProjectId) return;
+
+    const loadUnitsForModal = async () => {
+      const [{ data: fData }, { data: uData }] = await Promise.all([
+        supabase
+          .from("srm_floors")
+          .select("*")
+          .eq("project_id", targetProjectId)
+          .order("created_at", { ascending: true }),
+        supabase
+          .from("srm_unit_types")
+          .select("*")
+          .eq("project_id", targetProjectId)
+          .order("created_at", { ascending: true }),
+      ]);
+
+      setModalProjectFloors(fData || []);
+      setModalProjectUnitTypes(uData || []);
+      setSelectedFloorName("");
+      setSelectedUnitTypeId("");
+    };
+
+    loadUnitsForModal();
+  }, [isAddPricingClientOpen, newClientForm.project_id, selectedProjectId]);
 
   useEffect(() => {
     if (selectedClientForPayment) {
@@ -1819,6 +2015,27 @@ export function AdminDashboardd() {
             </button>
           </div>
 
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => {
+                setNewClientForm((prev) => ({
+                  ...prev,
+                  project_id: prev.project_id || selectedProjectId,
+                }));
+                setIsAddPricingClientOpen(true);
+              }}
+              className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition shadow-sm"
+            >
+              + Add Client & Plan
+            </button>
+            <button
+              onClick={fetchMarketerClients}
+              className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 border border-gray-300 rounded-lg text-xs font-bold text-gray-700 transition"
+            >
+              🔄 Refresh
+            </button>
+          </div>
+
           {/* 👇 شريط البحث والفلترة لقسم الـ Pricing */}
           <div className="flex flex-wrap items-center justify-between gap-3 bg-gray-50 p-3 rounded-xl border border-gray-300 mb-6">
             <div className="flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-lg border border-gray-300 focus-within:ring-2 focus-within:ring-blue-500">
@@ -2057,6 +2274,327 @@ export function AdminDashboardd() {
                 )}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {isAddPricingClientOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden border border-gray-300 max-h-[90vh] flex flex-col">
+            <div className="bg-slate-900 text-white p-4 flex items-center justify-between">
+              <h3 className="text-base font-bold">
+                ➕ Add New Client & Payment Plan
+              </h3>
+              <button
+                onClick={() => setIsAddPricingClientOpen(false)}
+                className="text-slate-400 hover:text-white font-bold text-lg"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleCreatePricingClient}
+              className="p-5 overflow-y-auto space-y-4 text-xs"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {/* اختيار الماركتر */}
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Marketer Name *
+                  </label>
+                  <select
+                    required
+                    value={newClientForm.marketer_name}
+                    onChange={(e) =>
+                      setNewClientForm({
+                        ...newClientForm,
+                        marketer_name: e.target.value,
+                      })
+                    }
+                    className="w-full p-2 border border-gray-300 rounded-lg font-semibold bg-white outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="">-- Select Marketer --</option>
+                    {marketerOptions.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* اسم العميل */}
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Client Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Abebe Kebede"
+                    value={newClientForm.client_name}
+                    onChange={(e) =>
+                      setNewClientForm({
+                        ...newClientForm,
+                        client_name: e.target.value,
+                      })
+                    }
+                    className="w-full p-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+
+                {/* رقم الهاتف */}
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Phone Number
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. +2519..."
+                    value={newClientForm.phone}
+                    onChange={(e) =>
+                      setNewClientForm({
+                        ...newClientForm,
+                        phone: e.target.value,
+                      })
+                    }
+                    className="w-full p-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+
+                {/* المشروع */}
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Project
+                  </label>
+                  <select
+                    value={newClientForm.project_id}
+                    onChange={(e) =>
+                      setNewClientForm({
+                        ...newClientForm,
+                        project_id: e.target.value,
+                      })
+                    }
+                    className="w-full p-2 border border-gray-300 rounded-lg bg-white outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name || p.title || "Untitled Project"}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* الوحدة / الشقة */}
+                <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-gray-700 mb-1">
+                      Floor (From Project)
+                    </label>
+                    <select
+                      value={selectedFloorName}
+                      onChange={(e) => setSelectedFloorName(e.target.value)}
+                      className="w-full p-2 border border-gray-300 rounded-lg bg-white outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      <option value="">-- Select Floor --</option>
+                      {modalProjectFloors.map((f) => (
+                        <option key={f.id} value={f.floor_name}>
+                          {f.floor_name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-gray-700 mb-1">
+                      Unit Type & Area (From Project)
+                    </label>
+                    <select
+                      value={selectedUnitTypeId}
+                      onChange={(e) => setSelectedUnitTypeId(e.target.value)}
+                      className="w-full p-2 border border-gray-300 rounded-lg bg-white outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      <option value="">-- Select Unit Type --</option>
+                      {modalProjectUnitTypes.map((ut) => (
+                        <option key={ut.id} value={ut.id}>
+                          {ut.title} ({ut.area}m²)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* الحالة */}
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Lead Status
+                  </label>
+                  <select
+                    value={newClientForm.status}
+                    onChange={(e) =>
+                      setNewClientForm({
+                        ...newClientForm,
+                        status: e.target.value,
+                      })
+                    }
+                    className="w-full p-2 border border-gray-300 rounded-lg bg-white font-semibold outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="Closed">Closed</option>
+                    <option value="Negotiation">Negotiation</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* نوع الدفع */}
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">
+                  Payment Type *
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setNewClientForm({
+                        ...newClientForm,
+                        payment_type: "Full Payment",
+                      })
+                    }
+                    className={`p-2.5 rounded-lg font-bold border transition ${
+                      newClientForm.payment_type === "Full Payment"
+                        ? "bg-emerald-600 text-white border-emerald-600"
+                        : "bg-gray-50 text-gray-700 border-gray-300"
+                    }`}
+                  >
+                    💵 Full Payment
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setNewClientForm({
+                        ...newClientForm,
+                        payment_type: "Progressive Payment",
+                      })
+                    }
+                    className={`p-2.5 rounded-lg font-bold border transition ${
+                      newClientForm.payment_type === "Progressive Payment"
+                        ? "bg-purple-600 text-white border-purple-600"
+                        : "bg-gray-50 text-gray-700 border-gray-300"
+                    }`}
+                  >
+                    📅 Progressive Payment
+                  </button>
+                </div>
+              </div>
+
+              {/* تفاصيل المبالغ */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Total Price (ETB) *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    placeholder="e.g. 10300000"
+                    value={newClientForm.total_payment}
+                    onChange={(e) =>
+                      setNewClientForm({
+                        ...newClientForm,
+                        total_payment: e.target.value,
+                      })
+                    }
+                    className="w-full p-2 border border-gray-300 rounded-lg font-bold text-emerald-700 outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Down Payment / Initial Paid (ETB)
+                  </label>
+                  <input
+                    type="number"
+                    placeholder="e.g. 3000000"
+                    value={newClientForm.down_payment}
+                    onChange={(e) =>
+                      setNewClientForm({
+                        ...newClientForm,
+                        down_payment: e.target.value,
+                      })
+                    }
+                    className="w-full p-2 border border-gray-300 rounded-lg font-bold text-blue-700 outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              {/* تفاصيل خطة التقسيط (تظهر فقط في Progressive Payment) */}
+              {newClientForm.payment_type === "Progressive Payment" && (
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Installment Plan Details
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 30% Down Payment, 70% in 24 Months"
+                    value={newClientForm.installment_plan}
+                    onChange={(e) =>
+                      setNewClientForm({
+                        ...newClientForm,
+                        installment_plan: e.target.value,
+                      })
+                    }
+                    className="w-full p-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-purple-500"
+                  />
+                </div>
+              )}
+
+              {/* رفع ملف الإيصال */}
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">
+                  Receipt File (Image or PDF)
+                </label>
+                <input
+                  type="file"
+                  accept="image/*,.pdf"
+                  onChange={(e) =>
+                    setNewClientReceiptFile(e.target.files?.[0] || null)
+                  }
+                  className="w-full p-2 border border-gray-300 rounded-lg bg-gray-50 file:mr-3 file:py-1 file:px-3 file:rounded file:border-0 file:bg-indigo-600 file:text-white file:font-bold cursor-pointer"
+                />
+              </div>
+
+              {/* ملاحظات */}
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">
+                  Memo / Notes
+                </label>
+                <textarea
+                  rows={2}
+                  placeholder="Optional notes..."
+                  value={newClientForm.memo}
+                  onChange={(e) =>
+                    setNewClientForm({ ...newClientForm, memo: e.target.value })
+                  }
+                  className="w-full p-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t">
+                <button
+                  type="button"
+                  onClick={() => setIsAddPricingClientOpen(false)}
+                  className="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingNewClient}
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg shadow-sm"
+                >
+                  {isSavingNewClient ? "⏳ Saving..." : "Save Client & Plan"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
