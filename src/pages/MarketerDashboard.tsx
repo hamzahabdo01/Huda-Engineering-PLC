@@ -354,6 +354,12 @@ export function MarketerDashboard() {
   const [totalPayment, setTotalPayment] = useState<string>("");
   const [downPayment, setDownPayment] = useState<string>("");
   const [installmentPlan, setInstallmentPlan] = useState<string>("");
+  const [agreementStartDate, setAgreementStartDate] = useState<string>(
+    new Date().toISOString().split("T")[0],
+  );
+  const [agreementYears, setAgreementYears] = useState<string>("2");
+  const [paymentIntervalMonths, setPaymentIntervalMonths] =
+    useState<string>("3");
   const [memo, setMemo] = useState<string>("");
 
   // CPO Image Upload State
@@ -950,6 +956,10 @@ export function MarketerDashboard() {
     setTotalPayment("");
     setDownPayment("");
     setInstallmentPlan("");
+    setInstallmentPlan("");
+    setAgreementStartDate(new Date().toISOString().split("T")[0]);
+    setAgreementYears("2");
+    setPaymentIntervalMonths("3");
     setMemo("");
     setCpoFile(null);
     setCpoUrl("");
@@ -980,6 +990,29 @@ export function MarketerDashboard() {
         .replace(/^0+/, "");
     }
     setClientPhone(phoneNum);
+
+    setInstallmentPlan(lead.installment_plan || "");
+    if (lead.installment_plan) {
+      const startMatch = lead.installment_plan.match(/Start:\s*([\d-]+)/);
+      const intervalMatch = lead.installment_plan.match(
+        /Every\s+(\d+)\s+Month/,
+      );
+      const yearsMatch = lead.installment_plan.match(/\((\d+)\s+Years/);
+
+      setAgreementStartDate(
+        startMatch
+          ? startMatch[1]
+          : /^\d{4}-\d{2}-\d{2}$/.test(lead.installment_plan)
+            ? lead.installment_plan
+            : new Date().toISOString().split("T")[0],
+      );
+      setPaymentIntervalMonths(intervalMatch ? intervalMatch[1] : "3");
+      setAgreementYears(yearsMatch ? yearsMatch[1] : "2");
+    } else {
+      setAgreementStartDate(new Date().toISOString().split("T")[0]);
+      setPaymentIntervalMonths("3");
+      setAgreementYears("2");
+    }
 
     const defaultSources = [
       "Facebook boost",
@@ -1278,6 +1311,17 @@ export function MarketerDashboard() {
       const finalSource =
         clientSource === "Other" ? customSource.trim() : clientSource;
 
+const intervalNum = Math.max(1, Number(paymentIntervalMonths) || 1);
+const yearsNum = Math.max(1, Number(agreementYears) || 2);
+const installmentCount = Math.floor((yearsNum * 12) / intervalNum);
+const intervalLabel =
+  intervalNum === 1 ? "Every 1 Month" : `Every ${intervalNum} Months`;
+
+const formattedInstallmentPlan =
+  paymentType === "full"
+    ? "Full Cash"
+    : `Start: ${agreementStartDate} | ${intervalLabel} (${yearsNum} Years Agreement, ${installmentCount} Installments)`;
+
       const leadPayload: any = {
         name: clientName,
         phone: fullPhone,
@@ -1309,10 +1353,8 @@ export function MarketerDashboard() {
             ? parseCurrencyValue(downPayment)
             : null,
         installment_plan:
-          (targetStatus === "Negotiation" || targetStatus === "Closed") &&
-          paymentType === "progressive" &&
-          installmentPlan
-            ? installmentPlan
+          targetStatus === "Negotiation" || targetStatus === "Closed"
+            ? formattedInstallmentPlan
             : null,
         memo:
           (targetStatus === "Negotiation" || targetStatus === "Closed") && memo
@@ -2698,17 +2740,94 @@ export function MarketerDashboard() {
                     </div>
 
                     {paymentType === "progressive" && (
-                      <div>
-                        <label className="block text-[10px] font-bold text-gray-700 mb-0.5 flex items-center gap-1">
-                          <Calendar className="w-3 h-3 text-teal-700" />
-                          Installment Plan Date / Schedule
-                        </label>
-                        <input
-                          type="date"
-                          value={installmentPlan}
-                          onChange={(e) => setInstallmentPlan(e.target.value)}
-                          className="w-full p-2 sm:p-1.5 min-h-[40px] sm:min-h-0 border border-gray-300 rounded-lg sm:rounded text-base sm:text-xs outline-none focus:border-teal-600 bg-white cursor-pointer appearance-none"
-                        />
+                      <div className="p-2.5 bg-purple-50 border border-purple-200 rounded-lg space-y-2.5">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-extrabold text-purple-900 text-[11px]">
+                            📅 Progressive Installment Schedule
+                          </span>
+                          <span className="text-[10px] bg-purple-200 text-purple-900 px-2 py-0.5 rounded-full font-bold whitespace-nowrap">
+                            {Math.floor(
+                              (Math.max(1, Number(agreementYears) || 2) * 12) /
+                                Math.max(1, Number(paymentIntervalMonths) || 1),
+                            )}{" "}
+                            Installments
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[10px] font-bold text-gray-700 mb-0.5">
+                              Agreement Date *
+                            </label>
+                            <input
+                              type="date"
+                              required
+                              value={agreementStartDate}
+                              onChange={(e) =>
+                                setAgreementStartDate(e.target.value)
+                              }
+                              className="w-full p-2 sm:p-1.5 border border-purple-300 rounded-lg bg-white text-base sm:text-xs outline-none focus:ring-1 focus:ring-purple-500"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[10px] font-bold text-gray-700 mb-0.5">
+                              Duration (Years)
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={10}
+                              value={agreementYears}
+                              onChange={(e) =>
+                                setAgreementYears(e.target.value)
+                              }
+                              className="w-full p-2 sm:p-1.5 border border-purple-300 rounded-lg bg-white font-bold text-base sm:text-xs outline-none focus:ring-1 focus:ring-purple-500"
+                            />
+                          </div>
+
+                          <div className="sm:col-span-2">
+                            <label className="block text-[10px] font-bold text-gray-700 mb-0.5">
+                              Pay Every (Months) *
+                            </label>
+                            <div className="flex gap-1.5">
+                              <input
+                                type="number"
+                                min={1}
+                                max={24}
+                                required
+                                placeholder="Months"
+                                value={paymentIntervalMonths}
+                                onChange={(e) =>
+                                  setPaymentIntervalMonths(e.target.value)
+                                }
+                                className="w-16 p-2 sm:p-1.5 border border-purple-300 rounded-lg bg-white font-bold text-center text-base sm:text-xs outline-none focus:ring-1 focus:ring-purple-500"
+                              />
+                              <select
+                                value={
+                                  ["1", "2", "3", "4", "6"].includes(
+                                    paymentIntervalMonths,
+                                  )
+                                    ? paymentIntervalMonths
+                                    : ""
+                                }
+                                onChange={(e) => {
+                                  if (e.target.value) {
+                                    setPaymentIntervalMonths(e.target.value);
+                                  }
+                                }}
+                                className="flex-1 p-2 sm:p-1.5 border border-purple-300 rounded-lg bg-white font-semibold text-base sm:text-xs outline-none focus:ring-1 focus:ring-purple-500"
+                              >
+                                <option value="1">Every 1 Month</option>
+                                <option value="2">Every 2 Months</option>
+                                <option value="3">Every 3 Months</option>
+                                <option value="4">Every 4 Months</option>
+                                <option value="6">Every 6 Months</option>
+                                <option value="">Custom</option>
+                              </select>
+                            </div>
+                          </div>
+                        </div>
                       </div>
                     )}
 
@@ -2784,10 +2903,13 @@ export function MarketerDashboard() {
                         Total Payment (ETB)
                       </label>
                       <input
-                        type="number"
-                        placeholder="Agreed Total Payment"
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="e.g. 10,300,000"
                         value={totalPayment}
-                        onChange={(e) => setTotalPayment(e.target.value)}
+                        onChange={(e) =>
+                          setTotalPayment(formatCurrencyInput(e.target.value))
+                        }
                         className="w-full p-2 sm:p-1.5 border border-gray-300 rounded-lg sm:rounded text-base sm:text-xs outline-none focus:border-teal-600"
                       />
                     </div>
@@ -2798,10 +2920,13 @@ export function MarketerDashboard() {
                         Down Payment (ETB)
                       </label>
                       <input
-                        type="number"
-                        placeholder="Down Payment Amount"
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="e.g. 3,000,000"
                         value={downPayment}
-                        onChange={(e) => setDownPayment(e.target.value)}
+                        onChange={(e) =>
+                          setDownPayment(formatCurrencyInput(e.target.value))
+                        }
                         className="w-full p-2 sm:p-1.5 border border-gray-300 rounded-lg sm:rounded text-base sm:text-xs outline-none focus:border-teal-600"
                       />
                     </div>
