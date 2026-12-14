@@ -152,6 +152,12 @@ export function AdminDashboardd() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
 
+  const formatCommaNumber = (value: string): string => {
+    const digitsOnly = value.replace(/[^\d]/g, "");
+    if (!digitsOnly) return "";
+    return Number(digitsOnly).toLocaleString("en-US");
+  };
+
   const [floors, setFloors] = useState<Floor[]>([]);
   const [unitTypes, setUnitTypes] = useState<UnitType[]>([]);
   const [matrix, setMatrix] = useState<Record<string, UnitStatus>>({});
@@ -2041,7 +2047,8 @@ export function AdminDashboardd() {
             <div className="flex items-center gap-2">
               <button
                 onClick={() => {
-                  const defaultProj = newClientForm.project_id || selectedProjectId;
+                  const defaultProj =
+                    newClientForm.project_id || selectedProjectId;
                   setNewClientForm(getInitialNewClientForm(defaultProj));
                   setNewClientReceiptFile(null);
                   setIsAddPricingClientOpen(true);
@@ -2509,14 +2516,15 @@ export function AdminDashboardd() {
                     Total Price (ETB) *
                   </label>
                   <input
-                    type="number"
+                    type="text"
+                    inputMode="numeric"
                     required
-                    placeholder="e.g. 10300000"
+                    placeholder="e.g. 10,300,000"
                     value={newClientForm.total_payment}
                     onChange={(e) =>
                       setNewClientForm({
                         ...newClientForm,
-                        total_payment: e.target.value,
+                        total_payment: formatCommaNumber(e.target.value),
                       })
                     }
                     className="w-full p-2 border border-gray-300 rounded-lg font-bold text-emerald-700 outline-none focus:ring-2 focus:ring-blue-500"
@@ -2528,13 +2536,14 @@ export function AdminDashboardd() {
                     Down Payment / Initial Paid (ETB)
                   </label>
                   <input
-                    type="number"
-                    placeholder="e.g. 3000000"
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="e.g. 3,000,000"
                     value={newClientForm.down_payment}
                     onChange={(e) =>
                       setNewClientForm({
                         ...newClientForm,
-                        down_payment: e.target.value,
+                        down_payment: formatCommaNumber(e.target.value),
                       })
                     }
                     className="w-full p-2 border border-gray-300 rounded-lg font-bold text-blue-700 outline-none focus:ring-2 focus:ring-blue-500"
@@ -2550,7 +2559,10 @@ export function AdminDashboardd() {
                     </span>
                     <span className="text-[10px] bg-purple-200 text-purple-900 px-2 py-0.5 rounded-full font-bold">
                       {Math.floor(
-                        ((Math.max(1, Number(newClientForm.agreement_years) || 2)) *
+                        (Math.max(
+                          1,
+                          Number(newClientForm.agreement_years) || 2,
+                        ) *
                           12) /
                           Math.max(
                             1,
