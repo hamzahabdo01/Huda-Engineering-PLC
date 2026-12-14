@@ -570,7 +570,6 @@ export function AdminDashboardd() {
             name: newClientForm.client_name.trim(),
             phone: newClientForm.phone.trim() || "-",
             project_id: selectedProj?.id || null,
-            project_name: selectedProj?.name || selectedProj?.title || "-",
             apartment_id: formattedApartmentLabel,
             unit_key: unitKey,
             status: newClientForm.status,
