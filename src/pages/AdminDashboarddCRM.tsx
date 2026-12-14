@@ -96,8 +96,6 @@ export interface MarketerClient {
   }[];
 }
 
-
-
 export interface MarketerAccount {
   id: string;
   name: string;
@@ -134,6 +132,22 @@ function getOrdinalPaymentName(index: number): string {
   return `${index}${suffixes[(v - 20) % 10] || suffixes[v] || suffixes[0]} Payment`;
 }
 
+const getInitialNewClientForm = (defaultProjectId = "") => ({
+  marketer_name: "",
+  client_name: "",
+  phone: "",
+  project_id: defaultProjectId,
+  apartment_id: "",
+  status: "Closed",
+  payment_type: "Full Payment" as "Full Payment" | "Progressive Payment",
+  total_payment: "",
+  down_payment: "",
+  agreement_start_date: new Date().toISOString().split("T")[0],
+  payment_interval_months: "3",
+  agreement_years: "2",
+  memo: "",
+});
+
 export function AdminDashboardd() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
@@ -155,170 +169,12 @@ export function AdminDashboardd() {
 
   const [isAddPricingClientOpen, setIsAddPricingClientOpen] = useState(false);
   const [isSavingNewClient, setIsSavingNewClient] = useState(false);
-  const [newClientForm, setNewClientForm] = useState({
-    marketer_name: "",
-    client_name: "",
-    phone: "",
-    project_id: "",
-    apartment_id: "",
-    status: "Closed",
-    payment_type: "Full Payment" as "Full Payment" | "Progressive Payment",
-    total_payment: "",
-    down_payment: "",
-    agreement_start_date: new Date().toISOString().split("T")[0],
-    payment_interval_months: "3", // كل شهر، شهرين، 3 أشهر...
-    agreement_years: "2", // مدة الاتفاقية (سنتين افتراضياً)
-    memo: "",
-  });
+  const [newClientForm, setNewClientForm] = useState(() =>
+    getInitialNewClientForm(""),
+  );
   const [newClientReceiptFile, setNewClientReceiptFile] = useState<File | null>(
     null,
   );
-
-  const handleCreatePricingClient = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newClientForm.marketer_name || !newClientForm.client_name) {
-      alert("Please select a marketer and enter client name.");
-      return;
-    }
-
-    setIsSavingNewClient(true);
-    try {
-      let uploadedReceiptUrl: string | null = null;
-
-      const chosenFloor = modalProjectFloors.find(
-        (f) => f.floor_name === selectedFloorName,
-      );
-      const chosenUnitType = modalProjectUnitTypes.find(
-        (ut) => ut.id === selectedUnitTypeId,
-      );
-
-      const formattedApartmentLabel =
-        chosenFloor && chosenUnitType
-          ? `${chosenFloor.floor_name} [${chosenUnitType.title} (${chosenUnitType.area}m²)]`
-          : newClientForm.apartment_id.trim() || "-";
-
-      const unitKey =
-        chosenFloor && chosenUnitType
-          ? `${chosenFloor.floor_name}___${chosenUnitType.id}`
-          : undefined;
-      // صياغة نص خطة الدفع من التاريخ والشهور
-      const intervalNum = Number(newClientForm.payment_interval_months) || 1;
-      const yearsNum = Number(newClientForm.agreement_years) || 2;
-      const intervalLabel =
-        intervalNum === 1 ? "Every 1 Month" : `Every ${intervalNum} Months`;
-
-      const formattedInstallmentPlan =
-        newClientForm.payment_type === "Full Payment"
-          ? "Full Cash"
-          : `Start: ${newClientForm.agreement_start_date} | ${intervalLabel} (${yearsNum} Years Agreement)`;
-      // 1. رفع ملف الإيصال إذا تم اختياره
-      if (newClientReceiptFile) {
-        const fileExt = newClientReceiptFile.name.split(".").pop();
-        const filePath = `receipts/${Date.now()}_${Math.random().toString(36).substring(2)}.${fileExt}`;
-
-        const { data: uploadData, error: uploadError } = await supabase.storage
-          .from("receipts")
-          .upload(filePath, newClientReceiptFile);
-
-        if (!uploadError && uploadData) {
-          const { data: pubData } = supabase.storage
-            .from("receipts")
-            .getPublicUrl(filePath);
-          uploadedReceiptUrl = pubData.publicUrl;
-        }
-      }
-
-      const selectedProj = projects.find(
-        (p) => p.id === (newClientForm.project_id || selectedProjectId),
-      );
-      const matchedMarketer = marketerAccounts.find(
-        (m) => m.name === newClientForm.marketer_name,
-      );
-
-      const totalNum = newClientForm.total_payment
-        ? Number(newClientForm.total_payment.replace(/,/g, ""))
-        : null;
-      const downNum = newClientForm.down_payment
-        ? Number(newClientForm.down_payment.replace(/,/g, ""))
-        : null;
-
-      // 2. إدخال العميل في جدول leads
-      const { data: insertedLead, error: leadError } = await supabase
-        .from("leads")
-        .insert([
-          {
-            marketer_name: newClientForm.marketer_name,
-            name: newClientForm.client_name.trim(),
-            phone: newClientForm.phone.trim() || "-",
-            project_id: selectedProj?.id || null,
-            project_name: selectedProj?.name || selectedProj?.title || "-",
-            apartment_id: formattedApartmentLabel,
-            unit_key: unitKey,
-            status: newClientForm.status,
-            source: "Admin Entry",
-            payment_type: newClientForm.payment_type,
-            total_payment: totalNum,
-            down_payment: downNum,
-            installment_plan: formattedInstallmentPlan,
-            memo: newClientForm.memo.trim() || null,
-            receipt_url: uploadedReceiptUrl,
-            receipt_status: uploadedReceiptUrl ? "approved" : null,
-          },
-        ])
-        .select()
-        .single();
-
-      if (leadError) {
-        alert("Error saving client: " + leadError.message);
-        return;
-      }
-
-      // 3. ربط الإيصال بجدول receipts إن وُجد
-      if (insertedLead && uploadedReceiptUrl) {
-        await supabase.from("receipts").insert([
-          {
-            lead_id: insertedLead.id,
-            receipt_url: uploadedReceiptUrl,
-            upload_date: new Date().toISOString(),
-            status: "approved",
-          },
-        ]);
-      }
-
-      // 4. تسجيل المقدم كأول دفعة في payments إن وُجد
-      if (insertedLead && downNum && downNum > 0) {
-        await supabase.from("payments").insert([
-          {
-            lead_id: insertedLead.id,
-            payment_name: "1st Payment",
-            date: new Date().toISOString().split("T")[0],
-            amount: downNum,
-            receipt_url: uploadedReceiptUrl,
-          },
-        ]);
-      }
-
-      await fetchMarketerClients();
-      setIsAddPricingClientOpen(false);
-      setNewClientForm({
-        marketer_name: "",
-        client_name: "",
-        phone: "",
-        project_id: selectedProjectId,
-        apartment_id: "",
-        status: "Closed",
-        payment_type: "Full Payment",
-        total_payment: "",
-        down_payment: "",
-        installment_plan: "",
-        memo: "",
-      });
-      setNewClientReceiptFile(null);
-      alert("✅ Client and payment details added successfully!");
-    } finally {
-      setIsSavingNewClient(false);
-    }
-  };
 
   const [modalProjectFloors, setModalProjectFloors] = useState<Floor[]>([]);
   const [modalProjectUnitTypes, setModalProjectUnitTypes] = useState<
@@ -339,13 +195,9 @@ export function AdminDashboardd() {
 
   const [newPaymentDate, setNewPaymentDate] = useState<string>("");
   const [newPaymentAmount, setNewPaymentAmount] = useState<string>("");
-  const [hasReceipt, setHasReceipt] = useState<boolean>(true);
   const [newReceiptFile, setNewReceiptFile] = useState<File | null>(null);
   const [selectedExistingReceiptUrl, setSelectedExistingReceiptUrl] =
     useState<string>("");
-  const [newReceiptPreview, setNewReceiptPreview] = useState<string | null>(
-    null,
-  );
   const [isSavingPayment, setIsSavingPayment] = useState<boolean>(false);
 
   const [selectedMarketerFilter, setSelectedMarketerFilter] =
@@ -385,131 +237,19 @@ export function AdminDashboardd() {
 
   const selectedProject = projects.find((p) => p.id === selectedProjectId);
 
-  useEffect(() => {
-    fetchProjects();
-    fetchMarketerClients();
-    fetchMarketerAccounts();
-
-    const leadsChannel = supabase
-      .channel("realtime-leads-changes")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "leads" },
-        () => {
-          fetchMarketerClients();
-        },
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(leadsChannel);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!selectedProjectId) return;
-
-    const fetchProjectDetails = async (projectId: string) => {
-      setLoading(true);
-      await Promise.all([
-        fetchFloors(projectId),
-        fetchUnitTypes(projectId),
-        fetchMatrixData(projectId),
-      ]);
-      setLoading(false);
-    };
-
-    fetchProjectDetails(selectedProjectId);
-
-    const channel = supabase
-      .channel("schema-db-changes")
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "srm_matrix_cells",
-          filter: `project_id=eq.${selectedProjectId}`,
-        },
-        () => {
-          fetchMatrixData(selectedProjectId);
-        },
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [selectedProjectId]);
-
-  useEffect(() => {
-    if (!isAddPricingClientOpen) return;
-    const targetProjectId = newClientForm.project_id || selectedProjectId;
-    if (!targetProjectId) return;
-
-    const loadUnitsForModal = async () => {
-      const [{ data: fData }, { data: uData }] = await Promise.all([
-        supabase
-          .from("srm_floors")
-          .select("*")
-          .eq("project_id", targetProjectId)
-          .order("created_at", { ascending: true }),
-        supabase
-          .from("srm_unit_types")
-          .select("*")
-          .eq("project_id", targetProjectId)
-          .order("created_at", { ascending: true }),
-      ]);
-
-      setModalProjectFloors(fData || []);
-      setModalProjectUnitTypes(uData || []);
-      setSelectedFloorName("");
-      setSelectedUnitTypeId("");
-    };
-
-    loadUnitsForModal();
-  }, [isAddPricingClientOpen, newClientForm.project_id, selectedProjectId]);
-
-  useEffect(() => {
-    if (selectedClientForPayment) {
-      const fetchPayments = async () => {
-        const { data, error } = await supabase
-          .from("payments")
-          .select("*")
-          .eq("lead_id", selectedClientForPayment.id)
-          .order("created_at", { ascending: true });
-
-        if (!error && data) {
-          setClientPayments(data);
-        } else {
-          setClientPayments(selectedClientForPayment.payment_history || []);
-        }
-      };
-
-      fetchPayments();
-
-      setNewPaymentDate(new Date().toISOString().split("T")[0]);
-      setNewPaymentAmount("");
-      setHasReceipt(true);
-      setNewReceiptFile(null);
-      setSelectedExistingReceiptUrl("");
-      setNewReceiptPreview(null);
-    }
-  }, [selectedClientForPayment]);
-
-  const fetchProjects = async () => {
+  const fetchProjects = useCallback(async () => {
     setLoading(true);
     const { data, error } = await supabase.from("projects").select("*");
     if (error) {
       console.error("Error fetching projects:", error);
     } else if (data && data.length > 0) {
       setProjects(data);
-      setSelectedProjectId(data[0].id);
+      setSelectedProjectId((prev) => prev || data[0].id);
     }
     setLoading(false);
-  };
+  }, []);
 
-  const fetchFloors = async (projectId: string) => {
+  const fetchFloors = useCallback(async (projectId: string) => {
     const { data, error } = await supabase
       .from("srm_floors")
       .select("*")
@@ -519,9 +259,9 @@ export function AdminDashboardd() {
     if (!error && data) {
       setFloors(data);
     }
-  };
+  }, []);
 
-  const fetchUnitTypes = async (projectId: string) => {
+  const fetchUnitTypes = useCallback(async (projectId: string) => {
     const { data, error } = await supabase
       .from("srm_unit_types")
       .select("*")
@@ -531,9 +271,9 @@ export function AdminDashboardd() {
     if (!error && data) {
       setUnitTypes(data);
     }
-  };
+  }, []);
 
-  const fetchMatrixData = async (projectId: string) => {
+  const fetchMatrixData = useCallback(async (projectId: string) => {
     const { data, error } = await supabase
       .from("srm_matrix_cells")
       .select("*")
@@ -547,9 +287,9 @@ export function AdminDashboardd() {
       });
       setMatrix(matrixMap);
     }
-  };
+  }, []);
 
-  const fetchMarketerClients = async () => {
+  const fetchMarketerClients = useCallback(async () => {
     const { data, error } = await supabase
       .from("leads")
       .select("*, projects(name, title)")
@@ -619,9 +359,9 @@ export function AdminDashboardd() {
     }));
 
     setMarketerClients(clientsWithReceipts);
-  };
+  }, []);
 
-  const fetchMarketerAccounts = async () => {
+  const fetchMarketerAccounts = useCallback(async () => {
     setMarketersFetchError(null);
     const { data, error } = await supabase
       .from("marketers")
@@ -633,6 +373,290 @@ export function AdminDashboardd() {
       setMarketersFetchError(error.message);
     } else if (data) {
       setMarketerAccounts(data);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchProjects();
+    fetchMarketerClients();
+    fetchMarketerAccounts();
+
+    const leadsChannel = supabase
+      .channel("realtime-leads-changes")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "leads" },
+        () => {
+          fetchMarketerClients();
+        },
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(leadsChannel);
+    };
+  }, [fetchProjects, fetchMarketerClients, fetchMarketerAccounts]);
+
+  useEffect(() => {
+    if (!selectedProjectId) return;
+
+    const fetchProjectDetails = async (projectId: string) => {
+      setLoading(true);
+      await Promise.all([
+        fetchFloors(projectId),
+        fetchUnitTypes(projectId),
+        fetchMatrixData(projectId),
+      ]);
+      setLoading(false);
+    };
+
+    fetchProjectDetails(selectedProjectId);
+
+    const channel = supabase
+      .channel("schema-db-changes")
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "srm_matrix_cells",
+          filter: `project_id=eq.${selectedProjectId}`,
+        },
+        () => {
+          fetchMatrixData(selectedProjectId);
+        },
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [selectedProjectId, fetchFloors, fetchUnitTypes, fetchMatrixData]);
+
+  useEffect(() => {
+    if (!isAddPricingClientOpen) return;
+    const targetProjectId = newClientForm.project_id || selectedProjectId;
+    if (!targetProjectId) return;
+
+    const loadUnitsForModal = async () => {
+      const [{ data: fData }, { data: uData }] = await Promise.all([
+        supabase
+          .from("srm_floors")
+          .select("*")
+          .eq("project_id", targetProjectId)
+          .order("created_at", { ascending: true }),
+        supabase
+          .from("srm_unit_types")
+          .select("*")
+          .eq("project_id", targetProjectId)
+          .order("created_at", { ascending: true }),
+      ]);
+
+      setModalProjectFloors(fData || []);
+      setModalProjectUnitTypes(uData || []);
+      setSelectedFloorName("");
+      setSelectedUnitTypeId("");
+    };
+
+    loadUnitsForModal();
+  }, [isAddPricingClientOpen, newClientForm.project_id, selectedProjectId]);
+
+  useEffect(() => {
+    if (selectedClientForPayment) {
+      const fetchPayments = async () => {
+        const { data, error } = await supabase
+          .from("payments")
+          .select("*")
+          .eq("lead_id", selectedClientForPayment.id)
+          .order("created_at", { ascending: true });
+
+        if (!error && data) {
+          setClientPayments(data);
+        } else {
+          setClientPayments(selectedClientForPayment.payment_history || []);
+        }
+      };
+
+      fetchPayments();
+
+      setNewPaymentDate(new Date().toISOString().split("T")[0]);
+      setNewPaymentAmount("");
+      setNewReceiptFile(null);
+      setSelectedExistingReceiptUrl("");
+    }
+  }, [selectedClientForPayment]);
+
+  const handleCreatePricingClient = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newClientForm.marketer_name || !newClientForm.client_name) {
+      alert("Please select a marketer and enter client name.");
+      return;
+    }
+
+    setIsSavingNewClient(true);
+    try {
+      let uploadedReceiptUrl: string | null = null;
+      const targetProjectId = newClientForm.project_id || selectedProjectId;
+
+      const chosenFloor = modalProjectFloors.find(
+        (f) => f.floor_name === selectedFloorName,
+      );
+      const chosenUnitType = modalProjectUnitTypes.find(
+        (ut) => ut.id === selectedUnitTypeId,
+      );
+
+      const formattedApartmentLabel =
+        chosenFloor && chosenUnitType
+          ? `${chosenFloor.floor_name} [${chosenUnitType.title} (${chosenUnitType.area}m²)]`
+          : newClientForm.apartment_id.trim() || "-";
+
+      const unitKey =
+        chosenFloor && chosenUnitType
+          ? `${chosenFloor.floor_name}___${chosenUnitType.id}`
+          : undefined;
+
+      const intervalNum = Math.max(
+        1,
+        Number(newClientForm.payment_interval_months) || 1,
+      );
+      const yearsNum = Math.max(1, Number(newClientForm.agreement_years) || 2);
+      const installmentCount = Math.floor((yearsNum * 12) / intervalNum);
+      const intervalLabel =
+        intervalNum === 1 ? "Every 1 Month" : `Every ${intervalNum} Months`;
+
+      const formattedInstallmentPlan =
+        newClientForm.payment_type === "Full Payment"
+          ? "Full Cash"
+          : `Start: ${newClientForm.agreement_start_date} | ${intervalLabel} (${yearsNum} Years Agreement, ${installmentCount} Installments)`;
+
+      // 1. Upload receipt file if selected
+      if (newClientReceiptFile) {
+        const fileExt = newClientReceiptFile.name.split(".").pop();
+        const filePath = `receipts/${Date.now()}_${Math.random().toString(36).substring(2)}.${fileExt}`;
+
+        const { data: uploadData, error: uploadError } = await supabase.storage
+          .from("receipts")
+          .upload(filePath, newClientReceiptFile);
+
+        if (!uploadError && uploadData) {
+          const { data: pubData } = supabase.storage
+            .from("receipts")
+            .getPublicUrl(filePath);
+          uploadedReceiptUrl = pubData.publicUrl;
+        }
+      }
+
+      const selectedProj = projects.find((p) => p.id === targetProjectId);
+
+      const totalNum = newClientForm.total_payment
+        ? Number(newClientForm.total_payment.replace(/,/g, ""))
+        : null;
+      const downNum = newClientForm.down_payment
+        ? Number(newClientForm.down_payment.replace(/,/g, ""))
+        : null;
+
+      // 2. Insert lead into `leads` (omitting `marketer_type` as it does not exist in `leads`)
+      const { data: insertedLead, error: leadError } = await supabase
+        .from("leads")
+        .insert([
+          {
+            marketer_name: newClientForm.marketer_name,
+            name: newClientForm.client_name.trim(),
+            phone: newClientForm.phone.trim() || "-",
+            project_id: selectedProj?.id || null,
+            project_name: selectedProj?.name || selectedProj?.title || "-",
+            apartment_id: formattedApartmentLabel,
+            unit_key: unitKey,
+            status: newClientForm.status,
+            source: "Admin Entry",
+            payment_type: newClientForm.payment_type,
+            total_payment: totalNum,
+            down_payment: downNum,
+            installment_plan: formattedInstallmentPlan,
+            memo: newClientForm.memo.trim() || null,
+            receipt_url: uploadedReceiptUrl,
+            receipt_status: uploadedReceiptUrl ? "approved" : null,
+          },
+        ])
+        .select()
+        .single();
+
+      if (leadError) {
+        alert("Error saving client: " + leadError.message);
+        return;
+      }
+
+      // 3. Link receipt in `receipts` table if present
+      if (insertedLead && uploadedReceiptUrl) {
+        await supabase.from("receipts").insert([
+          {
+            lead_id: insertedLead.id,
+            receipt_url: uploadedReceiptUrl,
+            upload_date: new Date().toISOString(),
+            status: "approved",
+          },
+        ]);
+      }
+
+      // 4. Record initial down payment in `payments` if present
+      if (insertedLead && downNum && downNum > 0) {
+        await supabase.from("payments").insert([
+          {
+            lead_id: insertedLead.id,
+            payment_name: "1st Payment",
+            date: new Date().toISOString().split("T")[0],
+            amount: downNum,
+            receipt_url: uploadedReceiptUrl,
+          },
+        ]);
+      }
+
+      // 5. Upsert `srm_matrix_cells` when a unit from the project matrix is selected
+      if (chosenFloor && chosenUnitType && targetProjectId) {
+        const baseMatrixStatus =
+          newClientForm.status.toLowerCase() === "closed"
+            ? "unavailable"
+            : "reserved";
+
+        const { data: existingCell } = await supabase
+          .from("srm_matrix_cells")
+          .select("status")
+          .eq("project_id", targetProjectId)
+          .eq("floor_name", chosenFloor.floor_name)
+          .eq("unit_type_id", chosenUnitType.id)
+          .maybeSingle();
+
+        const wasFullFinish = isFullFinishStatus(existingCell?.status);
+        const finalMatrixStatus = buildMatrixStatus(
+          baseMatrixStatus,
+          wasFullFinish,
+        );
+
+        await supabase.from("srm_matrix_cells").upsert(
+          {
+            project_id: targetProjectId,
+            floor_name: chosenFloor.floor_name,
+            unit_type_id: chosenUnitType.id,
+            status: finalMatrixStatus,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "project_id,floor_name,unit_type_id" },
+        );
+
+        if (targetProjectId === selectedProjectId) {
+          await fetchMatrixData(selectedProjectId);
+        }
+      }
+
+      await fetchMarketerClients();
+      setIsAddPricingClientOpen(false);
+      setNewClientForm(getInitialNewClientForm(selectedProjectId));
+      setSelectedFloorName("");
+      setSelectedUnitTypeId("");
+      setNewClientReceiptFile(null);
+      alert("✅ Client and payment details added successfully!");
+    } finally {
+      setIsSavingNewClient(false);
     }
   };
 
@@ -672,7 +696,6 @@ export function AdminDashboardd() {
       fetchMatrixData(selectedProjectId);
     }
   };
-  // ------------------------------------------------
 
   const handleUpdateClientStatus = async (
     clientId: string,
@@ -2018,10 +2041,9 @@ export function AdminDashboardd() {
             <div className="flex items-center gap-2">
               <button
                 onClick={() => {
-                  setNewClientForm((prev) => ({
-                    ...prev,
-                    project_id: prev.project_id || selectedProjectId,
-                  }));
+                  const defaultProj = newClientForm.project_id || selectedProjectId;
+                  setNewClientForm(getInitialNewClientForm(defaultProj));
+                  setNewClientReceiptFile(null);
                   setIsAddPricingClientOpen(true);
                 }}
                 className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition shadow-sm"
@@ -2037,7 +2059,7 @@ export function AdminDashboardd() {
             </div>
           </div>
 
-          {/* 👇 شريط البحث والفلترة لقسم الـ Pricing */}
+          {/* Search and Filter Bar for Pricing */}
           <div className="flex flex-wrap items-center justify-between gap-3 bg-gray-50 p-3 rounded-xl border border-gray-300 mb-6">
             <div className="flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-lg border border-gray-300 focus-within:ring-2 focus-within:ring-blue-500">
               <span className="text-gray-400 text-xs">🔍</span>
@@ -2279,6 +2301,7 @@ export function AdminDashboardd() {
         </div>
       )}
 
+      {/* MODAL: Add Client & Payment Plan */}
       {isAddPricingClientOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden border border-gray-300 max-h-[90vh] flex flex-col">
@@ -2299,7 +2322,6 @@ export function AdminDashboardd() {
               className="p-5 overflow-y-auto space-y-4 text-xs"
             >
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* اختيار الماركتر */}
                 <div>
                   <label className="block font-bold text-gray-700 mb-1">
                     Marketer Name *
@@ -2324,7 +2346,6 @@ export function AdminDashboardd() {
                   </select>
                 </div>
 
-                {/* اسم العميل */}
                 <div>
                   <label className="block font-bold text-gray-700 mb-1">
                     Client Name *
@@ -2344,7 +2365,6 @@ export function AdminDashboardd() {
                   />
                 </div>
 
-                {/* رقم الهاتف */}
                 <div>
                   <label className="block font-bold text-gray-700 mb-1">
                     Phone Number
@@ -2363,7 +2383,6 @@ export function AdminDashboardd() {
                   />
                 </div>
 
-                {/* المشروع */}
                 <div>
                   <label className="block font-bold text-gray-700 mb-1">
                     Project
@@ -2386,7 +2405,6 @@ export function AdminDashboardd() {
                   </select>
                 </div>
 
-                {/* الوحدة / الشقة */}
                 <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block font-bold text-gray-700 mb-1">
@@ -2425,7 +2443,6 @@ export function AdminDashboardd() {
                   </div>
                 </div>
 
-                {/* الحالة */}
                 <div>
                   <label className="block font-bold text-gray-700 mb-1">
                     Lead Status
@@ -2446,7 +2463,6 @@ export function AdminDashboardd() {
                 </div>
               </div>
 
-              {/* نوع الدفع */}
               <div>
                 <label className="block font-bold text-gray-700 mb-1">
                   Payment Type *
@@ -2487,7 +2503,6 @@ export function AdminDashboardd() {
                 </div>
               </div>
 
-              {/* تفاصيل المبالغ */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block font-bold text-gray-700 mb-1">
@@ -2527,16 +2542,16 @@ export function AdminDashboardd() {
                 </div>
               </div>
 
-              {/* تفاصيل خطة التقسيط (تظهر فقط في Progressive Payment) */}
               {newClientForm.payment_type === "Progressive Payment" && (
                 <div className="p-3.5 bg-purple-50 border border-purple-200 rounded-xl space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="font-extrabold text-purple-900 text-xs">
-                      📅 Progressive Installment Schedule (2 Years Agreement)
+                      📅 Progressive Installment Schedule
                     </span>
                     <span className="text-[10px] bg-purple-200 text-purple-900 px-2 py-0.5 rounded-full font-bold">
                       {Math.floor(
-                        ((Number(newClientForm.agreement_years) || 2) * 12) /
+                        ((Math.max(1, Number(newClientForm.agreement_years) || 2)) *
+                          12) /
                           Math.max(
                             1,
                             Number(newClientForm.payment_interval_months) || 1,
@@ -2547,7 +2562,6 @@ export function AdminDashboardd() {
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    {/* تاريخ بداية الاتفاقية */}
                     <div>
                       <label className="block font-bold text-gray-700 mb-1">
                         Agreement Date *
@@ -2566,7 +2580,6 @@ export function AdminDashboardd() {
                       />
                     </div>
 
-                    {/* مدة الاتفاقية بالسنوات (الافتراضي 2) */}
                     <div>
                       <label className="block font-bold text-gray-700 mb-1">
                         Duration (Years)
@@ -2586,7 +2599,6 @@ export function AdminDashboardd() {
                       />
                     </div>
 
-                    {/* دورية الدفع بالأشهر (اختيار أو كتابة) */}
                     <div>
                       <label className="block font-bold text-gray-700 mb-1">
                         Pay Every (Months) *
@@ -2638,7 +2650,6 @@ export function AdminDashboardd() {
                 </div>
               )}
 
-              {/* رفع ملف الإيصال */}
               <div>
                 <label className="block font-bold text-gray-700 mb-1">
                   Receipt File (Image or PDF)
@@ -2653,7 +2664,6 @@ export function AdminDashboardd() {
                 />
               </div>
 
-              {/* ملاحظات */}
               <div>
                 <label className="block font-bold text-gray-700 mb-1">
                   Memo / Notes
@@ -2703,7 +2713,6 @@ export function AdminDashboardd() {
           );
           const currentEnteredAmount = Number(newPaymentAmount) || 0;
 
-          // الحساب الصحيح: السعر الكلي ناقص المدفوعات المسجلة فعلياً ناقص المبلغ الجاري إدخاله
           const leftPayment =
             totalPaymentVal - totalSavedPayments - currentEnteredAmount;
 
