@@ -161,11 +161,13 @@ export function AdminDashboardd() {
     phone: "",
     project_id: "",
     apartment_id: "",
-    status: "Closed", // أو "Negotiation" ليظهر مباشرة في جدول Pricing
+    status: "Closed",
     payment_type: "Full Payment" as "Full Payment" | "Progressive Payment",
     total_payment: "",
     down_payment: "",
-    installment_plan: "",
+    agreement_start_date: new Date().toISOString().split("T")[0],
+    payment_interval_months: "3", // كل شهر، شهرين، 3 أشهر...
+    agreement_years: "2", // مدة الاتفاقية (سنتين افتراضياً)
     memo: "",
   });
   const [newClientReceiptFile, setNewClientReceiptFile] = useState<File | null>(
@@ -183,6 +185,32 @@ export function AdminDashboardd() {
     try {
       let uploadedReceiptUrl: string | null = null;
 
+      const chosenFloor = modalProjectFloors.find(
+        (f) => f.floor_name === selectedFloorName,
+      );
+      const chosenUnitType = modalProjectUnitTypes.find(
+        (ut) => ut.id === selectedUnitTypeId,
+      );
+
+      const formattedApartmentLabel =
+        chosenFloor && chosenUnitType
+          ? `${chosenFloor.floor_name} [${chosenUnitType.title} (${chosenUnitType.area}m²)]`
+          : newClientForm.apartment_id.trim() || "-";
+
+      const unitKey =
+        chosenFloor && chosenUnitType
+          ? `${chosenFloor.floor_name}___${chosenUnitType.id}`
+          : undefined;
+      // صياغة نص خطة الدفع من التاريخ والشهور
+      const intervalNum = Number(newClientForm.payment_interval_months) || 1;
+      const yearsNum = Number(newClientForm.agreement_years) || 2;
+      const intervalLabel =
+        intervalNum === 1 ? "Every 1 Month" : `Every ${intervalNum} Months`;
+
+      const formattedInstallmentPlan =
+        newClientForm.payment_type === "Full Payment"
+          ? "Full Cash"
+          : `Start: ${newClientForm.agreement_start_date} | ${intervalLabel} (${yearsNum} Years Agreement)`;
       // 1. رفع ملف الإيصال إذا تم اختياره
       if (newClientReceiptFile) {
         const fileExt = newClientReceiptFile.name.split(".").pop();
@@ -220,21 +248,18 @@ export function AdminDashboardd() {
         .insert([
           {
             marketer_name: newClientForm.marketer_name,
-            marketer_type: matchedMarketer?.marketer_type || "Standard",
             name: newClientForm.client_name.trim(),
             phone: newClientForm.phone.trim() || "-",
             project_id: selectedProj?.id || null,
             project_name: selectedProj?.name || selectedProj?.title || "-",
-            apartment_id: newClientForm.apartment_id.trim() || "-",
+            apartment_id: formattedApartmentLabel,
+            unit_key: unitKey,
             status: newClientForm.status,
             source: "Admin Entry",
             payment_type: newClientForm.payment_type,
             total_payment: totalNum,
             down_payment: downNum,
-            installment_plan:
-              newClientForm.payment_type === "Full Payment"
-                ? "Full Cash"
-                : newClientForm.installment_plan.trim() || null,
+            installment_plan: formattedInstallmentPlan,
             memo: newClientForm.memo.trim() || null,
             receipt_url: uploadedReceiptUrl,
             receipt_status: uploadedReceiptUrl ? "approved" : null,
@@ -259,23 +284,6 @@ export function AdminDashboardd() {
           },
         ]);
       }
-
-      const chosenFloor = modalProjectFloors.find(
-        (f) => f.floor_name === selectedFloorName,
-      );
-      const chosenUnitType = modalProjectUnitTypes.find(
-        (ut) => ut.id === selectedUnitTypeId,
-      );
-
-      const formattedApartmentLabel =
-        chosenFloor && chosenUnitType
-          ? `${chosenFloor.floor_name} [${chosenUnitType.title} (${chosenUnitType.area}m²)]`
-          : newClientForm.apartment_id.trim() || "-";
-
-      const unitKey =
-        chosenFloor && chosenUnitType
-          ? `${chosenFloor.floor_name}___${chosenUnitType.id}`
-          : undefined;
 
       // 4. تسجيل المقدم كأول دفعة في payments إن وُجد
       if (insertedLead && downNum && downNum > 0) {
@@ -2521,22 +2529,112 @@ export function AdminDashboardd() {
 
               {/* تفاصيل خطة التقسيط (تظهر فقط في Progressive Payment) */}
               {newClientForm.payment_type === "Progressive Payment" && (
-                <div>
-                  <label className="block font-bold text-gray-700 mb-1">
-                    Installment Plan Details
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 30% Down Payment, 70% in 24 Months"
-                    value={newClientForm.installment_plan}
-                    onChange={(e) =>
-                      setNewClientForm({
-                        ...newClientForm,
-                        installment_plan: e.target.value,
-                      })
-                    }
-                    className="w-full p-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-purple-500"
-                  />
+                <div className="p-3.5 bg-purple-50 border border-purple-200 rounded-xl space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-extrabold text-purple-900 text-xs">
+                      📅 Progressive Installment Schedule (2 Years Agreement)
+                    </span>
+                    <span className="text-[10px] bg-purple-200 text-purple-900 px-2 py-0.5 rounded-full font-bold">
+                      {Math.floor(
+                        ((Number(newClientForm.agreement_years) || 2) * 12) /
+                          Math.max(
+                            1,
+                            Number(newClientForm.payment_interval_months) || 1,
+                          ),
+                      )}{" "}
+                      Installments
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {/* تاريخ بداية الاتفاقية */}
+                    <div>
+                      <label className="block font-bold text-gray-700 mb-1">
+                        Agreement Date *
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={newClientForm.agreement_start_date}
+                        onChange={(e) =>
+                          setNewClientForm({
+                            ...newClientForm,
+                            agreement_start_date: e.target.value,
+                          })
+                        }
+                        className="w-full p-2 border border-purple-300 rounded-lg bg-white outline-none focus:ring-2 focus:ring-purple-500"
+                      />
+                    </div>
+
+                    {/* مدة الاتفاقية بالسنوات (الافتراضي 2) */}
+                    <div>
+                      <label className="block font-bold text-gray-700 mb-1">
+                        Duration (Years)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={10}
+                        value={newClientForm.agreement_years}
+                        onChange={(e) =>
+                          setNewClientForm({
+                            ...newClientForm,
+                            agreement_years: e.target.value,
+                          })
+                        }
+                        className="w-full p-2 border border-purple-300 rounded-lg bg-white font-bold outline-none focus:ring-2 focus:ring-purple-500"
+                      />
+                    </div>
+
+                    {/* دورية الدفع بالأشهر (اختيار أو كتابة) */}
+                    <div>
+                      <label className="block font-bold text-gray-700 mb-1">
+                        Pay Every (Months) *
+                      </label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="number"
+                          min={1}
+                          max={24}
+                          required
+                          placeholder="Months"
+                          value={newClientForm.payment_interval_months}
+                          onChange={(e) =>
+                            setNewClientForm({
+                              ...newClientForm,
+                              payment_interval_months: e.target.value,
+                            })
+                          }
+                          className="w-16 p-2 border border-purple-300 rounded-lg bg-white font-bold text-center outline-none focus:ring-2 focus:ring-purple-500"
+                        />
+                        <select
+                          value={
+                            ["1", "2", "3", "4", "6"].includes(
+                              newClientForm.payment_interval_months,
+                            )
+                              ? newClientForm.payment_interval_months
+                              : ""
+                          }
+                          onChange={(e) => {
+                            if (e.target.value) {
+                              setNewClientForm({
+                                ...newClientForm,
+                                payment_interval_months: e.target.value,
+                              });
+                            }
+                          }}
+                          className="flex-1 p-2 border border-purple-300 rounded-lg bg-white font-semibold outline-none focus:ring-2 focus:ring-purple-500"
+                        >
+                          <option value="1">Every 1 Month</option>
+                          <option value="2">Every 2 Months</option>
+                          <option value="3">Every 3 Months</option>
+                          <option value="4">Every 4 Months</option>
+                          <option value="6">Every 6 Months</option>
+                          <option value="">Custom</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               )}
 
