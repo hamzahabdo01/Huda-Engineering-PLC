@@ -35,7 +35,7 @@ serve(async (req) => {
   }
 
   try {
-    const resendApiKey = Deno.env.get("RESEND_API_KEY");
+    const resendApiKey = Deno.env.get("ADMIN_ALERT_KAY");
     const adminAlertEmail = Deno.env.get("ADMIN_ALERT_EMAIL");
     const fromEmail =
       Deno.env.get("RESEND_FROM_EMAIL") || "onboarding@resend.dev";
