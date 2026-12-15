@@ -245,6 +245,107 @@ export function AdminDashboardd() {
     );
   };
 
+  const [editingPricingClient, setEditingPricingClient] =
+    useState<MarketerClient | null>(null);
+  const [editPricingForm, setEditPricingForm] = useState({
+    marketer_name: "",
+    client_name: "",
+    phone: "",
+    apartment_id: "",
+    status: "Closed",
+    payment_type: "Full Payment" as "Full Payment" | "Progressive Payment",
+    total_payment: "",
+    down_payment: "",
+    installment_plan: "",
+    memo: "",
+  });
+  const [isUpdatingPricingClient, setIsUpdatingPricingClient] = useState(false);
+
+  const openEditPricingModal = (client: MarketerClient) => {
+    setEditingPricingClient(client);
+    const planLower = (client.installment_plan || "").toLowerCase();
+    const isProg =
+      (client.payment_type || "").toLowerCase().includes("progressive") ||
+      planLower.includes("start:");
+
+    setEditPricingForm({
+      marketer_name: client.marketer_name || client.marketerName || "",
+      client_name: client.name || client.client_name || "",
+      phone: client.phone || "",
+      apartment_id: client.apartment_id || client.apartmentId || "",
+      status: client.status || "Closed",
+      payment_type: isProg ? "Progressive Payment" : "Full Payment",
+      total_payment: client.total_payment
+        ? formatCommaNumber(String(client.total_payment))
+        : "",
+      down_payment: client.down_payment
+        ? formatCommaNumber(String(client.down_payment))
+        : "",
+      installment_plan: client.installment_plan || (isProg ? "" : "Full Cash"),
+      memo: client.memo || "",
+    });
+  };
+
+  const handleUpdatePricingClient = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPricingClient) return;
+
+    setIsUpdatingPricingClient(true);
+    try {
+      const totalNum = editPricingForm.total_payment
+        ? Number(editPricingForm.total_payment.replace(/,/g, ""))
+        : null;
+      const downNum = editPricingForm.down_payment
+        ? Number(editPricingForm.down_payment.replace(/,/g, ""))
+        : null;
+
+      const finalPlan =
+        editPricingForm.payment_type === "Full Payment"
+          ? "Full Cash"
+          : editPricingForm.installment_plan.trim() || null;
+
+      const updates = {
+        marketer_name: editPricingForm.marketer_name,
+        name: editPricingForm.client_name.trim(),
+        phone: editPricingForm.phone.trim() || "-",
+        apartment_id: editPricingForm.apartment_id.trim() || "-",
+        status: editPricingForm.status,
+        payment_type: editPricingForm.payment_type,
+        total_payment: totalNum,
+        down_payment: downNum,
+        installment_plan: finalPlan,
+        memo: editPricingForm.memo.trim() || null,
+      };
+
+      const { error } = await supabase
+        .from("leads")
+        .update(updates)
+        .eq("id", editingPricingClient.id);
+
+      if (error) {
+        alert("Error updating client: " + error.message);
+        return;
+      }
+
+      setMarketerClients((prev) =>
+        prev.map((c) =>
+          c.id === editingPricingClient.id ? { ...c, ...updates } : c,
+        ),
+      );
+
+      if (selectedClientForPayment?.id === editingPricingClient.id) {
+        setSelectedClientForPayment((prev) =>
+          prev ? { ...prev, ...updates } : prev,
+        );
+      }
+
+      setEditingPricingClient(null);
+      alert("✅ Client details updated successfully!");
+    } finally {
+      setIsUpdatingPricingClient(false);
+    }
+  };
+
   const [isAddPricingClientOpen, setIsAddPricingClientOpen] = useState(false);
   const [isSavingNewClient, setIsSavingNewClient] = useState(false);
   const [newClientForm, setNewClientForm] = useState(() =>
@@ -2773,24 +2874,38 @@ export function AdminDashboardd() {
                         <td className="p-3 border font-bold text-gray-700">
                           {client.marketer_name || client.marketerName || "—"}
                         </td>
-                        <td className="p-3 pr-9 border text-gray-500 whitespace-nowrap relative">
-                          {client.created_at
-                            ? new Date(client.created_at).toLocaleDateString(
-                                "en-US",
-                              )
-                            : "—"}
+                        <td
+                          className="p-3 pr-9 border text-gray-500 whitespace-nowrap relative"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="flex items-center gap-2">
+                            <span>
+                              {client.created_at
+                                ? new Date(
+                                    client.created_at,
+                                  ).toLocaleDateString("en-US")
+                                : "—"}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => openEditPricingModal(client)}
+                              className="px-2 py-0.5 bg-blue-600 hover:bg-blue-700 text-white rounded text-[10px] font-bold transition"
+                              title="Edit client & plan details"
+                            >
+                              ✏️ Edit
+                            </button>
+                          </div>
 
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
+                            onClick={() =>
                               handleDeletePricingRecord(
                                 client.id,
                                 client.name ||
                                   client.client_name ||
                                   "this client",
-                              );
-                            }}
+                              )
+                            }
                             className="text-red-600 hover:text-white hover:bg-red-600 font-bold px-1.5 py-0.5 rounded transition opacity-0 group-hover:opacity-100 absolute right-2 top-1/2 -translate-y-1/2"
                             title="Delete this record"
                           >
@@ -3377,6 +3492,239 @@ export function AdminDashboardd() {
                   className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg shadow-sm"
                 >
                   {isSavingNewClient ? "⏳ Saving..." : "Save Client & Plan"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {editingPricingClient && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden border border-gray-300 max-h-[90vh] flex flex-col">
+            <div className="bg-slate-900 text-white p-4 flex items-center justify-between">
+              <h3 className="text-base font-bold">
+                ✏️ Edit Client & Payment Plan
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingPricingClient(null)}
+                className="text-slate-400 hover:text-white font-bold text-lg"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleUpdatePricingClient}
+              className="p-5 overflow-y-auto space-y-4 text-xs"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Marketer Name *
+                  </label>
+                  <select
+                    required
+                    value={editPricingForm.marketer_name}
+                    onChange={(e) =>
+                      setEditPricingForm({
+                        ...editPricingForm,
+                        marketer_name: e.target.value,
+                      })
+                    }
+                    className="w-full p-2 border border-gray-300 rounded-lg font-semibold bg-white"
+                  >
+                    <option value="">-- Select Marketer --</option>
+                    {marketerOptions.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Client Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editPricingForm.client_name}
+                    onChange={(e) =>
+                      setEditPricingForm({
+                        ...editPricingForm,
+                        client_name: e.target.value,
+                      })
+                    }
+                    className="w-full p-2 border border-gray-300 rounded-lg"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Phone Number
+                  </label>
+                  <input
+                    type="text"
+                    value={editPricingForm.phone}
+                    onChange={(e) =>
+                      setEditPricingForm({
+                        ...editPricingForm,
+                        phone: e.target.value,
+                      })
+                    }
+                    className="w-full p-2 border border-gray-300 rounded-lg"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Apartment / Unit
+                  </label>
+                  <input
+                    type="text"
+                    value={editPricingForm.apartment_id}
+                    onChange={(e) =>
+                      setEditPricingForm({
+                        ...editPricingForm,
+                        apartment_id: e.target.value,
+                      })
+                    }
+                    className="w-full p-2 border border-gray-300 rounded-lg"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Total Price (ETB)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={editPricingForm.total_payment}
+                    onChange={(e) =>
+                      setEditPricingForm({
+                        ...editPricingForm,
+                        total_payment: formatCommaNumber(e.target.value),
+                      })
+                    }
+                    className="w-full p-2 border border-gray-300 rounded-lg font-bold text-emerald-700"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Down Payment (ETB)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={editPricingForm.down_payment}
+                    onChange={(e) =>
+                      setEditPricingForm({
+                        ...editPricingForm,
+                        down_payment: formatCommaNumber(e.target.value),
+                      })
+                    }
+                    className="w-full p-2 border border-gray-300 rounded-lg font-bold text-blue-700"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Payment Type
+                  </label>
+                  <select
+                    value={editPricingForm.payment_type}
+                    onChange={(e) =>
+                      setEditPricingForm({
+                        ...editPricingForm,
+                        payment_type: e.target.value as
+                          | "Full Payment"
+                          | "Progressive Payment",
+                      })
+                    }
+                    className="w-full p-2 border border-gray-300 rounded-lg bg-white font-semibold"
+                  >
+                    <option value="Full Payment">Full Payment</option>
+                    <option value="Progressive Payment">
+                      Progressive Payment
+                    </option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Lead Status
+                  </label>
+                  <select
+                    value={editPricingForm.status}
+                    onChange={(e) =>
+                      setEditPricingForm({
+                        ...editPricingForm,
+                        status: e.target.value,
+                      })
+                    }
+                    className="w-full p-2 border border-gray-300 rounded-lg bg-white font-semibold"
+                  >
+                    <option value="Closed">Closed</option>
+                    <option value="Negotiation">Negotiation</option>
+                  </select>
+                </div>
+              </div>
+
+              {editPricingForm.payment_type === "Progressive Payment" && (
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Installment Plan String
+                  </label>
+                  <input
+                    type="text"
+                    value={editPricingForm.installment_plan}
+                    onChange={(e) =>
+                      setEditPricingForm({
+                        ...editPricingForm,
+                        installment_plan: e.target.value,
+                      })
+                    }
+                    className="w-full p-2 border border-purple-300 rounded-lg font-mono text-[11px]"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">
+                  Memo / Notes
+                </label>
+                <textarea
+                  rows={2}
+                  value={editPricingForm.memo}
+                  onChange={(e) =>
+                    setEditPricingForm({
+                      ...editPricingForm,
+                      memo: e.target.value,
+                    })
+                  }
+                  className="w-full p-2 border border-gray-300 rounded-lg"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t">
+                <button
+                  type="button"
+                  onClick={() => setEditingPricingClient(null)}
+                  className="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isUpdatingPricingClient}
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg shadow-sm"
+                >
+                  {isUpdatingPricingClient ? "⏳ Updating..." : "Save Changes"}
                 </button>
               </div>
             </form>
