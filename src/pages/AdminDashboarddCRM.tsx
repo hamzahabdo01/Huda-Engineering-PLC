@@ -1136,7 +1136,70 @@ export function AdminDashboardd() {
     );
   };
 
-  // استخراج جدول الأقساط المتوقعة من نص installment_plan
+  const [selectedScheduleSlot, setSelectedScheduleSlot] = useState<{
+    paymentName: string;
+    dueDate: string;
+    amount: number;
+    paidRecordId?: string;
+  } | null>(null);
+
+  // تحليل جميع روابط الإيصالات المخزنة في حقل receipt_url (سواء رابط واحد أو عدة روابط)
+  const parseReceiptUrls = (raw?: string | null): string[] => {
+    if (!raw || typeof raw !== "string") return [];
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        return Array.isArray(parsed) ? parsed.filter(Boolean) : [];
+      } catch {
+        return [trimmed];
+      }
+    }
+    return trimmed
+      .split("||")
+      .map((u) => u.trim())
+      .filter(Boolean);
+  };
+
+  const serializeReceiptUrls = (urls: string[]): string | null => {
+    const unique = Array.from(new Set(urls.filter(Boolean)));
+    if (unique.length === 0) return null;
+    if (unique.length === 1) return unique[0];
+    return JSON.stringify(unique);
+  };
+
+  // رفع ملفات متعددة إلى Supabase Storage وإرجاع روابطها
+  const uploadMultipleReceipts = async (
+    files: FileList | File[],
+  ): Promise<string[]> => {
+    const uploadedUrls: string[] = [];
+    for (const file of Array.from(files)) {
+      const fileExt = file.name.split(".").pop();
+      const filePath = `receipts/${Date.now()}_${Math.random().toString(36).substring(2)}.${fileExt}`;
+
+      const { data, error } = await supabase.storage
+        .from("receipts")
+        .upload(filePath, file);
+
+      if (error || !data) {
+        alert(
+          `Error uploading ${file.name}: ${error?.message || "Upload failed"}`,
+        );
+        continue;
+      }
+
+      const { data: pubData } = supabase.storage
+        .from("receipts")
+        .getPublicUrl(filePath);
+      if (pubData?.publicUrl) {
+        uploadedUrls.push(pubData.publicUrl);
+      }
+    }
+    return uploadedUrls;
+  };
+
+  // توليد الجدول: Down Payment أولاً ثم 1st Payment, 2nd Payment...
   const generateProgressiveSchedule = (client: MarketerClient) => {
     const plan = client.installment_plan || "";
     const startMatch = plan.match(/Start:\s*(\d{4}-\d{2}-\d{2})/);
@@ -1167,8 +1230,24 @@ export function AdminDashboardd() {
       paymentName: string;
       dueDate: string;
       expectedAmount: number;
+      isDownPayment?: boolean;
     }[] = [];
 
+    // 1. إضافة صف Down Payment في البداية إذا كان موجوداً
+    const hasDownRecord = clientPayments.some((p) =>
+      (p.payment_name || "").toLowerCase().includes("down"),
+    );
+    if (downVal > 0 || hasDownRecord) {
+      schedule.push({
+        index: 0,
+        paymentName: "Down Payment",
+        dueDate: startDateStr,
+        expectedAmount: downVal,
+        isDownPayment: true,
+      });
+    }
+
+    // 2. إضافة الأقساط المتتالية (1st Payment, 2nd Payment, ...)
     for (let i = 1; i <= totalInstallments; i++) {
       const due = new Date(y, m - 1 + i * intervalMonths, d);
       const yyyy = due.getFullYear();
@@ -1186,43 +1265,36 @@ export function AdminDashboardd() {
     return schedule;
   };
 
-  // رفع وإضافة Receipt مباشرة لدفعة مسجلة في الجدول
-  const handleAttachReceiptToPayment = async (
+  // إضافة إيصال أو عدة إيصالات إضافية لدفعة موجودة دون مسح الإيصالات السابقة
+  const handleAttachReceiptsToPayment = async (
     paymentId: string,
-    file: File,
+    files: FileList | File[],
   ) => {
-    if (!selectedClientForPayment) return;
+    if (!selectedClientForPayment || !files || files.length === 0) return;
 
-    const fileExt = file.name.split(".").pop();
-    const filePath = `receipts/${Date.now()}_${Math.random().toString(36).substring(2)}.${fileExt}`;
+    const newUrls = await uploadMultipleReceipts(files);
+    if (newUrls.length === 0) return;
 
-    const { data, error } = await supabase.storage
-      .from("receipts")
-      .upload(filePath, file);
-
-    if (error || !data) {
-      alert("Error uploading receipt: " + (error?.message || "Upload failed"));
-      return;
-    }
-
-    const { data: pubData } = supabase.storage
-      .from("receipts")
-      .getPublicUrl(filePath);
-    const receiptUrl = pubData.publicUrl;
+    const existingPay = clientPayments.find((p) => p.id === paymentId);
+    const currentUrls = parseReceiptUrls(existingPay?.receipt_url);
+    const combinedSerialized = serializeReceiptUrls([
+      ...currentUrls,
+      ...newUrls,
+    ]);
 
     const { error: updateErr } = await supabase
       .from("payments")
-      .update({ receipt_url: receiptUrl })
+      .update({ receipt_url: combinedSerialized })
       .eq("id", paymentId);
 
     if (updateErr) {
-      alert("Error updating payment receipt: " + updateErr.message);
+      alert("Error updating payment receipts: " + updateErr.message);
       return;
     }
 
     setClientPayments((prev) =>
       prev.map((p) =>
-        p.id === paymentId ? { ...p, receipt_url: receiptUrl } : p,
+        p.id === paymentId ? { ...p, receipt_url: combinedSerialized } : p,
       ),
     );
     setMarketerClients((prev) =>
@@ -1231,7 +1303,9 @@ export function AdminDashboardd() {
           ? {
               ...c,
               payments: (c.payments || []).map((p) =>
-                p.id === paymentId ? { ...p, receipt_url: receiptUrl } : p,
+                p.id === paymentId
+                  ? { ...p, receipt_url: combinedSerialized }
+                  : p,
               ),
             }
           : c,
@@ -1239,32 +1313,45 @@ export function AdminDashboardd() {
     );
   };
 
-  // تسجيل قسط مجدول كمدفوع بضغطة واحدة (مع إمكانية إرفاق Receipt)
+  // حفظ/تحديث مبلغ أي صف في قاعدة البيانات (حتى لو كان Due أو Paid)
+  const handleSaveEditedRowAmount = async (
+    row: {
+      paymentName: string;
+      date: string;
+      paidRecord: PaymentRecord | null;
+    },
+    newAmount: number,
+  ) => {
+    if (!selectedClientForPayment || isNaN(newAmount) || newAmount < 0) return;
+
+    if (row.paidRecord) {
+      // تحديث المبلغ لدفعة مسجلة
+      await handleUpdateExistingPaymentAmount(row.paidRecord.id, newAmount);
+    } else {
+      // حفظ السعر المعدّل كدفعة في قاعدة البيانات حتى لا يضيع عند التحديث
+      await handleMarkScheduledInstallmentPaid(
+        row.paymentName,
+        row.date,
+        newAmount,
+      );
+    }
+  };
+
+  // تسجيل قسط مجدول كمدفوع مع إمكانية رفع عدة إيصالات دفعة واحدة
   const handleMarkScheduledInstallmentPaid = async (
     paymentName: string,
     dueDate: string,
     amount: number,
-    file?: File | null,
+    files?: FileList | File[] | null,
   ) => {
     if (!selectedClientForPayment) return;
     setIsSavingPayment(true);
 
     try {
-      let receiptUrl: string | null = null;
-
-      if (file) {
-        const fileExt = file.name.split(".").pop();
-        const filePath = `receipts/${Date.now()}_${Math.random().toString(36).substring(2)}.${fileExt}`;
-        const { data, error } = await supabase.storage
-          .from("receipts")
-          .upload(filePath, file);
-
-        if (!error && data) {
-          const { data: pubData } = supabase.storage
-            .from("receipts")
-            .getPublicUrl(filePath);
-          receiptUrl = pubData.publicUrl;
-        }
+      let serializedReceipts: string | null = null;
+      if (files && files.length > 0) {
+        const urls = await uploadMultipleReceipts(files);
+        serializedReceipts = serializeReceiptUrls(urls);
       }
 
       const { data: newPayment, error: dbError } = await supabase
@@ -1275,7 +1362,7 @@ export function AdminDashboardd() {
             payment_name: paymentName,
             date: dueDate,
             amount: amount,
-            receipt_url: receiptUrl,
+            receipt_url: serializedReceipts,
           },
         ])
         .select()
@@ -3046,15 +3133,20 @@ export function AdminDashboardd() {
                           generateProgressiveSchedule(selectedClientForPayment);
                         const hasSchedule = scheduledInstallments.length > 0;
 
-                        // دمج الأقساط المجدولة مع أي دفعات إضافية مسجلة
                         const rowsToRender = hasSchedule
                           ? scheduledInstallments.map((slot) => {
-                              const matchedPay =
-                                clientPayments.find(
-                                  (p) =>
-                                    (p.payment_name || "").toLowerCase() ===
-                                    slot.paymentName.toLowerCase(),
-                                ) || clientPayments[slot.index - 1];
+                              const matchedPay = clientPayments.find((p) => {
+                                const pName = (p.payment_name || "")
+                                  .toLowerCase()
+                                  .trim();
+                                if (slot.isDownPayment) {
+                                  return (
+                                    pName === "down payment" ||
+                                    pName.includes("down")
+                                  );
+                                }
+                                return pName === slot.paymentName.toLowerCase();
+                              });
 
                               return {
                                 key: slot.paymentName,
@@ -3066,6 +3158,7 @@ export function AdminDashboardd() {
                                   ? Number(matchedPay.amount)
                                   : slot.expectedAmount,
                                 paidRecord: matchedPay || null,
+                                isDownPayment: Boolean(slot.isDownPayment),
                               };
                             })
                           : clientPayments.map((pay, idx) => ({
@@ -3076,6 +3169,9 @@ export function AdminDashboardd() {
                               date: pay.date,
                               amount: Number(pay.amount),
                               paidRecord: pay,
+                              isDownPayment: (pay.payment_name || "")
+                                .toLowerCase()
+                                .includes("down"),
                             }));
 
                         return (
@@ -3088,229 +3184,261 @@ export function AdminDashboardd() {
                                   <th className="p-2.5 border">Date</th>
                                   <th className="p-2.5 border">Amount (ETB)</th>
                                   <th className="p-2.5 border text-center">
-                                    Receipt File
+                                    Receipt Files
                                   </th>
                                 </tr>
                               </thead>
                               <tbody>
-                                {rowsToRender.length === 0 ? (
-                                  <tr>
-                                    <td
-                                      colSpan={5}
-                                      className="p-6 text-center text-slate-400 italic"
-                                    >
-                                      No installment payments entered yet. Use
-                                      the form on the right to add payments.
-                                    </td>
-                                  </tr>
-                                ) : (
-                                  rowsToRender.map((row) => {
-                                    const isPaid = Boolean(row.paidRecord);
+                                {rowsToRender.map((row) => {
+                                  const isPaid = Boolean(row.paidRecord);
+                                  const isRowSelected =
+                                    selectedScheduleSlot?.paymentName ===
+                                    row.paymentName;
+                                  const receiptUrls = parseReceiptUrls(
+                                    row.paidRecord?.receipt_url,
+                                  );
 
-                                    return (
-                                      <tr
-                                        key={row.key}
-                                        className={`border-b group transition ${
-                                          isPaid
+                                  const rawInput =
+                                    customScheduleAmounts[row.key] !== undefined
+                                      ? customScheduleAmounts[row.key]
+                                      : String(row.amount);
+                                  const numericAmount =
+                                    Number(
+                                      String(rawInput).replace(/[^\d.]/g, ""),
+                                    ) || row.amount;
+
+                                  return (
+                                    <tr
+                                      key={row.key}
+                                      onClick={() => {
+                                        setSelectedScheduleSlot({
+                                          paymentName: row.paymentName,
+                                          dueDate: row.date,
+                                          amount: numericAmount,
+                                          paidRecordId: row.paidRecord?.id,
+                                        });
+                                        setNewPaymentDate(row.date);
+                                        setNewPaymentAmount(
+                                          String(numericAmount),
+                                        );
+                                      }}
+                                      className={`border-b group transition cursor-pointer ${
+                                        isRowSelected
+                                          ? "ring-2 ring-inset ring-indigo-500 bg-indigo-50/70"
+                                          : isPaid
                                             ? "bg-emerald-50/40 hover:bg-emerald-50"
                                             : "hover:bg-slate-100"
+                                      }`}
+                                      title="Click row to select it for uploading receipts or editing"
+                                    >
+                                      {/* الحالة */}
+                                      <td className="p-2.5 border text-center whitespace-nowrap">
+                                        {isPaid ? (
+                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 font-extrabold text-[10px]">
+                                            ✅ Paid
+                                          </span>
+                                        ) : (
+                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 font-bold text-[10px]">
+                                            ⏳ Due
+                                          </span>
+                                        )}
+                                      </td>
+
+                                      {/* اسم الدفعة */}
+                                      <td
+                                        className={`p-2.5 border font-extrabold whitespace-nowrap ${
+                                          row.isDownPayment
+                                            ? "text-blue-800"
+                                            : "text-purple-900"
                                         }`}
                                       >
-                                        {/* عمود علامة الصح والحالة */}
-                                        <td className="p-2.5 border text-center whitespace-nowrap">
-                                          {isPaid ? (
-                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 font-extrabold text-[10px]">
-                                              ✅ Paid
-                                            </span>
-                                          ) : (
-                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 font-bold text-[10px]">
-                                              ⏳ Due
-                                            </span>
-                                          )}
-                                        </td>
+                                        {row.isDownPayment
+                                          ? "💰 Down Payment"
+                                          : row.paymentName}
+                                        {isRowSelected && (
+                                          <span className="ml-1.5 text-[9px] bg-indigo-600 text-white px-1.5 py-0.5 rounded">
+                                            Selected
+                                          </span>
+                                        )}
+                                      </td>
 
-                                        {/* رقم الدفعة */}
-                                        <td className="p-2.5 border font-extrabold text-purple-900">
-                                          {row.paymentName}
-                                        </td>
+                                      {/* التاريخ */}
+                                      <td className="p-2.5 border font-medium text-slate-700 whitespace-nowrap">
+                                        {row.date}
+                                      </td>
 
-                                        {/* التاريخ */}
-                                        <td className="p-2.5 border font-medium text-slate-700 whitespace-nowrap">
-                                          {row.date}
-                                        </td>
-
-                                        {/* المبلغ */}
-                                        {(() => {
-                                          const rawInput =
-                                            customScheduleAmounts[row.key] !==
-                                            undefined
-                                              ? customScheduleAmounts[row.key]
-                                              : String(row.amount);
-                                          const numericAmount =
-                                            Number(
-                                              String(rawInput).replace(
-                                                /[^\d.]/g,
-                                                "",
-                                              ),
-                                            ) || row.amount;
-
-                                          return editingAmountKey ===
-                                            row.key ? (
-                                            <input
-                                              type="number"
-                                              autoFocus
-                                              value={rawInput}
-                                              onChange={(e) =>
-                                                setCustomScheduleAmounts(
-                                                  (prev) => ({
-                                                    ...prev,
-                                                    [row.key]: e.target.value,
-                                                  }),
-                                                )
+                                      {/* المبلغ القابل للتعديل والحفظ في الداتابيز */}
+                                      <td
+                                        className="p-2.5 border whitespace-nowrap"
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        {editingAmountKey === row.key ? (
+                                          <input
+                                            type="number"
+                                            autoFocus
+                                            value={rawInput}
+                                            onChange={(e) =>
+                                              setCustomScheduleAmounts(
+                                                (prev) => ({
+                                                  ...prev,
+                                                  [row.key]: e.target.value,
+                                                }),
+                                              )
+                                            }
+                                            onBlur={() => {
+                                              setEditingAmountKey(null);
+                                              if (
+                                                numericAmount !== row.amount
+                                              ) {
+                                                handleSaveEditedRowAmount(
+                                                  row,
+                                                  numericAmount,
+                                                );
                                               }
-                                              onBlur={() => {
+                                            }}
+                                            onKeyDown={(e) => {
+                                              if (e.key === "Enter") {
                                                 setEditingAmountKey(null);
-                                                if (isPaid && row.paidRecord) {
-                                                  handleUpdateExistingPaymentAmount(
-                                                    row.paidRecord.id,
+                                                if (
+                                                  numericAmount !== row.amount
+                                                ) {
+                                                  handleSaveEditedRowAmount(
+                                                    row,
                                                     numericAmount,
                                                   );
                                                 }
-                                              }}
-                                              onKeyDown={(e) => {
-                                                if (e.key === "Enter") {
-                                                  setEditingAmountKey(null);
+                                              }
+                                            }}
+                                            className="w-28 px-2 py-1 border border-purple-500 rounded bg-white text-slate-900 font-bold text-xs outline-none"
+                                          />
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setEditingAmountKey(row.key)
+                                            }
+                                            title="Click to edit and save amount to database"
+                                            className={`text-left font-bold underline decoration-dashed hover:text-purple-700 cursor-pointer ${
+                                              isPaid
+                                                ? "text-emerald-700"
+                                                : "text-slate-700"
+                                            }`}
+                                          >
+                                            {numericAmount.toLocaleString()} ETB
+                                          </button>
+                                        )}
+                                      </td>
+
+                                      {/* عمود الإيصالات المتعددة */}
+                                      <td
+                                        className="p-2.5 px-7 border text-center relative"
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        {isPaid && row.paidRecord ? (
+                                          <div className="flex flex-col items-center gap-1.5">
+                                            {/* عرض جميع الإيصالات المرفوعة لهذه الدفعة */}
+                                            {receiptUrls.length > 0 && (
+                                              <div className="flex flex-wrap items-center justify-center gap-1">
+                                                {receiptUrls.map((url, idx) => (
+                                                  <a
+                                                    key={idx}
+                                                    href={url}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="px-2 py-0.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded font-bold text-[10px] inline-flex items-center gap-1 transition"
+                                                  >
+                                                    📄 Receipt #{idx + 1}
+                                                  </a>
+                                                ))}
+                                              </div>
+                                            )}
+
+                                            {/* زر دائم لإضافة إيصالات إضافية لنفس الدفعة */}
+                                            <label className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded font-bold text-[10px] inline-flex items-center gap-1 cursor-pointer transition">
+                                              ➕{" "}
+                                              {receiptUrls.length > 0
+                                                ? "Add More Receipts"
+                                                : "Add Receipt(s)"}
+                                              <input
+                                                type="file"
+                                                multiple
+                                                accept="image/*,.pdf"
+                                                className="hidden"
+                                                onChange={(e) => {
                                                   if (
-                                                    isPaid &&
+                                                    e.target.files &&
+                                                    e.target.files.length > 0 &&
                                                     row.paidRecord
                                                   ) {
-                                                    handleUpdateExistingPaymentAmount(
+                                                    handleAttachReceiptsToPayment(
                                                       row.paidRecord.id,
-                                                      numericAmount,
+                                                      e.target.files,
                                                     );
                                                   }
-                                                }
-                                              }}
-                                              className="w-28 px-2 py-1 border border-purple-500 rounded bg-white text-slate-900 font-bold text-xs outline-none"
-                                            />
-                                          ) : (
+                                                }}
+                                              />
+                                            </label>
+
                                             <button
                                               type="button"
                                               onClick={() =>
-                                                setEditingAmountKey(row.key)
+                                                row.paidRecord &&
+                                                handleDeletePayment(
+                                                  row.paidRecord.id,
+                                                  row.paymentName,
+                                                )
                                               }
-                                              title="Click to edit amount (e.g. 20%)"
-                                              className={`text-left font-bold underline decoration-dashed hover:text-purple-700 cursor-pointer ${
-                                                isPaid
-                                                  ? "text-emerald-700"
-                                                  : "text-slate-700"
-                                              }`}
+                                              className="text-red-600 hover:text-white hover:bg-red-600 font-bold px-1.5 py-0.5 rounded transition opacity-0 group-hover:opacity-100 absolute right-1.5 top-1/2 -translate-y-1/2"
+                                              title="Delete this payment"
                                             >
-                                              {numericAmount.toLocaleString()}{" "}
-                                              ETB
+                                              ✕
                                             </button>
-                                          );
-                                        })()}
+                                          </div>
+                                        ) : (
+                                          <div className="inline-flex items-center justify-center gap-1.5 flex-wrap">
+                                            <button
+                                              type="button"
+                                              disabled={isSavingPayment}
+                                              onClick={() =>
+                                                handleMarkScheduledInstallmentPaid(
+                                                  row.paymentName,
+                                                  row.date,
+                                                  numericAmount,
+                                                )
+                                              }
+                                              className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded font-bold text-[10px] transition"
+                                            >
+                                              ✓ Mark Paid
+                                            </button>
 
-                                        {/* عمود الإيصال + زر الدفع المباشر + زر الحذف */}
-                                        <td className="p-2.5 px-7 border text-center relative">
-                                          {isPaid && row.paidRecord ? (
-                                            <div className="inline-flex items-center justify-center gap-1.5 flex-wrap">
-                                              {row.paidRecord.receipt_url ? (
-                                                <a
-                                                  href={
-                                                    row.paidRecord.receipt_url
+                                            <label className="px-2 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded font-bold text-[10px] cursor-pointer transition">
+                                              📎 Pay + Receipt(s)
+                                              <input
+                                                type="file"
+                                                multiple
+                                                accept="image/*,.pdf"
+                                                className="hidden"
+                                                onChange={(e) => {
+                                                  if (
+                                                    e.target.files &&
+                                                    e.target.files.length > 0
+                                                  ) {
+                                                    handleMarkScheduledInstallmentPaid(
+                                                      row.paymentName,
+                                                      row.date,
+                                                      numericAmount,
+                                                      e.target.files,
+                                                    );
                                                   }
-                                                  target="_blank"
-                                                  rel="noopener noreferrer"
-                                                  className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded font-bold text-[10px] inline-flex items-center gap-1 transition"
-                                                >
-                                                  📄 View Receipt
-                                                </a>
-                                              ) : (
-                                                <label className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded font-bold text-[10px] inline-flex items-center gap-1 cursor-pointer transition">
-                                                  ➕ Add Receipt
-                                                  <input
-                                                    type="file"
-                                                    accept="image/*,.pdf"
-                                                    className="hidden"
-                                                    onChange={(e) => {
-                                                      const f =
-                                                        e.target.files?.[0];
-                                                      if (f && row.paidRecord) {
-                                                        handleAttachReceiptToPayment(
-                                                          row.paidRecord.id,
-                                                          f,
-                                                        );
-                                                      }
-                                                    }}
-                                                  />
-                                                </label>
-                                              )}
-
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  row.paidRecord &&
-                                                  handleDeletePayment(
-                                                    row.paidRecord.id,
-                                                    row.paymentName,
-                                                  )
-                                                }
-                                                className="text-red-600 hover:text-white hover:bg-red-600 font-bold px-1.5 py-0.5 rounded transition opacity-0 group-hover:opacity-100 absolute right-1.5 top-1/2 -translate-y-1/2"
-                                                title="Delete this payment"
-                                              >
-                                                ✕
-                                              </button>
-                                            </div>
-                                          ) : (
-                                            <div className="inline-flex items-center justify-center gap-1.5 flex-wrap">
-                                              <button
-                                                type="button"
-                                                disabled={isSavingPayment}
-                                                onClick={() =>
-                                                  handleMarkScheduledInstallmentPaid(
-                                                    row.paymentName,
-                                                    new Date()
-                                                      .toISOString()
-                                                      .split("T")[0],
-                                                    row.amount,
-                                                  )
-                                                }
-                                                className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded font-bold text-[10px] transition"
-                                              >
-                                                ✓ Mark Paid
-                                              </button>
-
-                                              <label className="px-2 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded font-bold text-[10px] cursor-pointer transition">
-                                                📎 Pay + Receipt
-                                                <input
-                                                  type="file"
-                                                  accept="image/*,.pdf"
-                                                  className="hidden"
-                                                  onChange={(e) => {
-                                                    const f =
-                                                      e.target.files?.[0];
-                                                    if (f) {
-                                                      handleMarkScheduledInstallmentPaid(
-                                                        row.paymentName,
-                                                        new Date()
-                                                          .toISOString()
-                                                          .split("T")[0],
-                                                        row.amount,
-                                                        f,
-                                                      );
-                                                    }
-                                                  }}
-                                                />
-                                              </label>
-                                            </div>
-                                          )}
-                                        </td>
-                                      </tr>
-                                    );
-                                  })
-                                )}
+                                                }}
+                                              />
+                                            </label>
+                                          </div>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
                               </tbody>
                             </table>
                           </div>
