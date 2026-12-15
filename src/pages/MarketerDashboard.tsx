@@ -2659,92 +2659,189 @@ const formattedInstallmentPlan =
                 )}
 
                 {/* 💳 Negotiation Details */}
-                {paymentType === "progressive" && (
-                  <div className="p-2.5 bg-purple-50 border border-purple-200 rounded-lg space-y-2.5">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="font-extrabold text-purple-900 text-[11px]">
-                        📅 Progressive Installment Schedule
-                      </span>
-                      <span className="text-[10px] bg-purple-200 text-purple-900 px-2 py-0.5 rounded-full font-bold whitespace-nowrap">
-                        {Math.floor(
-                          (Math.max(1, Number(agreementYears) || 2) * 12) /
-                            Math.max(1, Number(paymentIntervalMonths) || 1),
-                        )}{" "}
-                        Installments
-                      </span>
+                {actionStatus === "Negotiation" && (
+                  <div className="bg-teal-50/60 p-3 border border-teal-200 rounded-lg space-y-2.5">
+                    <h3 className="font-bold text-[#00474b] text-[11px] border-b border-teal-200 pb-1">
+                      📝 Negotiation Details
+                    </h3>
+
+                    <div>
+                      <label className="block text-[10px] font-bold text-gray-700 mb-1">
+                        Payment Method *
+                      </label>
+                      <div className="grid grid-cols-2 gap-1.5 bg-white p-1 border border-gray-300 rounded-lg">
+                        <label
+                          className={`flex items-center justify-center gap-1 p-2 sm:p-1.5 text-[11px] font-bold rounded-md cursor-pointer transition touch-manipulation ${
+                            paymentType === "full"
+                              ? "bg-[#00474b] text-white"
+                              : "text-gray-600 hover:bg-gray-100"
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="paymentType"
+                            value="full"
+                            checked={paymentType === "full"}
+                            onChange={() => setPaymentType("full")}
+                            className="hidden"
+                          />
+                          Full Payment
+                        </label>
+                        <label
+                          className={`flex items-center justify-center gap-1 p-2 sm:p-1.5 text-[11px] font-bold rounded-md cursor-pointer transition touch-manipulation ${
+                            paymentType === "progressive"
+                              ? "bg-[#00474b] text-white"
+                              : "text-gray-600 hover:bg-gray-100"
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="paymentType"
+                            value="progressive"
+                            checked={paymentType === "progressive"}
+                            onChange={() => setPaymentType("progressive")}
+                            className="hidden"
+                          />
+                          Progressive
+                        </label>
+                      </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-[10px] font-bold text-gray-700 mb-0.5">
-                          Agreement Date *
-                        </label>
-                        <input
-                          type="date"
-                          required
-                          value={agreementStartDate}
-                          onChange={(e) =>
-                            setAgreementStartDate(e.target.value)
-                          }
-                          className="w-full p-2 sm:p-1.5 border border-purple-300 rounded-lg bg-white text-base sm:text-xs outline-none focus:ring-1 focus:ring-purple-500"
-                        />
-                      </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-gray-700 mb-0.5">
+                        Total Payment (ETB)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="e.g. 5,000,000"
+                        value={totalPayment}
+                        onChange={(e) =>
+                          setTotalPayment(formatCurrencyInput(e.target.value))
+                        }
+                        className="w-full p-2 sm:p-1.5 border border-gray-300 rounded-lg sm:rounded text-base sm:text-xs outline-none focus:border-teal-600"
+                      />
+                    </div>
 
-                      <div>
-                        <label className="block text-[10px] font-bold text-gray-700 mb-0.5">
-                          Duration (Years)
-                        </label>
-                        <input
-                          type="number"
-                          min={1}
-                          max={10}
-                          value={agreementYears}
-                          onChange={(e) => setAgreementYears(e.target.value)}
-                          className="w-full p-2 sm:p-1.5 border border-purple-300 rounded-lg bg-white font-bold text-base sm:text-xs outline-none focus:ring-1 focus:ring-purple-500"
-                        />
-                      </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-gray-700 mb-0.5">
+                        Down Payment (ETB)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="e.g. 1,000,000"
+                        value={downPayment}
+                        onChange={(e) =>
+                          setDownPayment(formatCurrencyInput(e.target.value))
+                        }
+                        className="w-full p-2 sm:p-1.5 border border-gray-300 rounded-lg sm:rounded text-base sm:text-xs outline-none focus:border-teal-600"
+                      />
+                    </div>
 
-                      <div className="sm:col-span-2">
-                        <label className="block text-[10px] font-bold text-gray-700 mb-0.5">
-                          Pay Every (Months) *
-                        </label>
-                        <div className="flex gap-1.5">
-                          <input
-                            type="number"
-                            min={1}
-                            max={24}
-                            required
-                            placeholder="Months"
-                            value={paymentIntervalMonths}
-                            onChange={(e) =>
-                              setPaymentIntervalMonths(e.target.value)
-                            }
-                            className="w-16 p-2 sm:p-1.5 border border-purple-300 rounded-lg bg-white font-bold text-center text-base sm:text-xs outline-none focus:ring-1 focus:ring-purple-500"
-                          />
-                          <select
-                            value={
-                              ["1", "2", "3", "4", "6"].includes(
-                                paymentIntervalMonths,
-                              )
-                                ? paymentIntervalMonths
-                                : ""
-                            }
-                            onChange={(e) => {
-                              if (e.target.value) {
-                                setPaymentIntervalMonths(e.target.value);
+                    {paymentType === "progressive" && (
+                      <div className="p-2.5 bg-purple-50 border border-purple-200 rounded-lg space-y-2.5">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-extrabold text-purple-900 text-[11px]">
+                            📅 Progressive Installment Schedule
+                          </span>
+                          <span className="text-[10px] bg-purple-200 text-purple-900 px-2 py-0.5 rounded-full font-bold whitespace-nowrap">
+                            {Math.floor(
+                              (Math.max(1, Number(agreementYears) || 2) * 12) /
+                                Math.max(1, Number(paymentIntervalMonths) || 1),
+                            )}{" "}
+                            Installments
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[10px] font-bold text-gray-700 mb-0.5">
+                              Agreement Date *
+                            </label>
+                            <input
+                              type="date"
+                              required
+                              value={agreementStartDate}
+                              onChange={(e) =>
+                                setAgreementStartDate(e.target.value)
                               }
-                            }}
-                            className="flex-1 p-2 sm:p-1.5 border border-purple-300 rounded-lg bg-white font-semibold text-base sm:text-xs outline-none focus:ring-1 focus:ring-purple-500"
-                          >
-                            <option value="1">Every 1 Month</option>
-                            <option value="2">Every 2 Months</option>
-                            <option value="3">Every 3 Months</option>
-                            <option value="4">Every 4 Months</option>
-                            <option value="6">Every 6 Months</option>
-                            <option value="">Custom</option>
-                          </select>
+                              className="w-full p-2 sm:p-1.5 border border-purple-300 rounded-lg bg-white text-base sm:text-xs outline-none focus:ring-1 focus:ring-purple-500"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[10px] font-bold text-gray-700 mb-0.5">
+                              Duration (Years)
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={10}
+                              value={agreementYears}
+                              onChange={(e) =>
+                                setAgreementYears(e.target.value)
+                              }
+                              className="w-full p-2 sm:p-1.5 border border-purple-300 rounded-lg bg-white font-bold text-base sm:text-xs outline-none focus:ring-1 focus:ring-purple-500"
+                            />
+                          </div>
+
+                          <div className="sm:col-span-2">
+                            <label className="block text-[10px] font-bold text-gray-700 mb-0.5">
+                              Pay Every (Months) *
+                            </label>
+                            <div className="flex gap-1.5">
+                              <input
+                                type="number"
+                                min={1}
+                                max={24}
+                                required
+                                placeholder="Months"
+                                value={paymentIntervalMonths}
+                                onChange={(e) =>
+                                  setPaymentIntervalMonths(e.target.value)
+                                }
+                                className="w-16 p-2 sm:p-1.5 border border-purple-300 rounded-lg bg-white font-bold text-center text-base sm:text-xs outline-none focus:ring-1 focus:ring-purple-500"
+                              />
+                              <select
+                                value={
+                                  ["1", "2", "3", "4", "6"].includes(
+                                    paymentIntervalMonths,
+                                  )
+                                    ? paymentIntervalMonths
+                                    : ""
+                                }
+                                onChange={(e) => {
+                                  if (e.target.value) {
+                                    setPaymentIntervalMonths(e.target.value);
+                                  }
+                                }}
+                                className="flex-1 p-2 sm:p-1.5 border border-purple-300 rounded-lg bg-white font-semibold text-base sm:text-xs outline-none focus:ring-1 focus:ring-purple-500"
+                              >
+                                <option value="1">Every 1 Month</option>
+                                <option value="2">Every 2 Months</option>
+                                <option value="3">Every 3 Months</option>
+                                <option value="4">Every 4 Months</option>
+                                <option value="6">Every 6 Months</option>
+                                <option value="">Custom</option>
+                              </select>
+                            </div>
+                          </div>
                         </div>
                       </div>
+                    )}
+
+                    <div>
+                      <label className="block text-[10px] font-bold text-gray-700 mb-0.5">
+                        Memo / Notes
+                      </label>
+                      <textarea
+                        rows={2}
+                        placeholder="Write extra details..."
+                        value={memo}
+                        onChange={(e) => setMemo(e.target.value)}
+                        className="w-full p-2 sm:p-1.5 border border-gray-300 rounded-lg sm:rounded text-base sm:text-xs outline-none resize-none focus:border-teal-600"
+                      />
                     </div>
                   </div>
                 )}
