@@ -181,6 +181,7 @@ export function AdminDashboardd() {
   const handleUpdateExistingPaymentAmount = async (
     paymentId: string,
     newAmount: number,
+    paymentName?: string,
   ) => {
     if (!selectedClientForPayment || isNaN(newAmount) || newAmount < 0) return;
 
@@ -194,20 +195,34 @@ export function AdminDashboardd() {
       return;
     }
 
+    const isDown = (paymentName || "").toLowerCase().includes("down");
+
+    if (isDown) {
+      await supabase
+        .from("leads")
+        .update({ down_payment: newAmount })
+        .eq("id", selectedClientForPayment.id);
+
+      setSelectedClientForPayment((prev) =>
+        prev ? { ...prev, down_payment: newAmount } : prev,
+      );
+    }
+
     setClientPayments((prev) =>
       prev.map((p) => (p.id === paymentId ? { ...p, amount: newAmount } : p)),
     );
+
     setMarketerClients((prev) =>
-      prev.map((c) =>
-        c.id === selectedClientForPayment.id
-          ? {
-              ...c,
-              payments: (c.payments || []).map((p) =>
-                p.id === paymentId ? { ...p, amount: newAmount } : p,
-              ),
-            }
-          : c,
-      ),
+      prev.map((c) => {
+        if (c.id !== selectedClientForPayment.id) return c;
+        return {
+          ...c,
+          ...(isDown ? { down_payment: newAmount } : {}),
+          payments: (c.payments || []).map((p) =>
+            p.id === paymentId ? { ...p, amount: newAmount } : p,
+          ),
+        };
+      }),
     );
   };
 
@@ -1319,22 +1334,52 @@ export function AdminDashboardd() {
       paymentName: string;
       date: string;
       paidRecord: PaymentRecord | null;
+      isDownPayment?: boolean;
     },
     newAmount: number,
   ) => {
     if (!selectedClientForPayment || isNaN(newAmount) || newAmount < 0) return;
 
+    const isDown =
+      row.isDownPayment || row.paymentName.toLowerCase().includes("down");
+
     if (row.paidRecord) {
-      // تحديث المبلغ لدفعة مسجلة
-      await handleUpdateExistingPaymentAmount(row.paidRecord.id, newAmount);
-    } else {
-      // حفظ السعر المعدّل كدفعة في قاعدة البيانات حتى لا يضيع عند التحديث
-      await handleMarkScheduledInstallmentPaid(
-        row.paymentName,
-        row.date,
+      await handleUpdateExistingPaymentAmount(
+        row.paidRecord.id,
         newAmount,
+        row.paymentName,
+      );
+      return;
+    }
+
+    if (isDown) {
+      const { error } = await supabase
+        .from("leads")
+        .update({ down_payment: newAmount })
+        .eq("id", selectedClientForPayment.id);
+
+      if (error) {
+        alert("Error updating down payment: " + error.message);
+        return;
+      }
+
+      setSelectedClientForPayment((prev) =>
+        prev ? { ...prev, down_payment: newAmount } : prev,
+      );
+      setMarketerClients((prev) =>
+        prev.map((c) =>
+          c.id === selectedClientForPayment.id
+            ? { ...c, down_payment: newAmount }
+            : c,
+        ),
       );
     }
+
+    await handleMarkScheduledInstallmentPaid(
+      row.paymentName,
+      row.date,
+      newAmount,
+    );
   };
 
   // تسجيل قسط مجدول كمدفوع مع إمكانية رفع عدة إيصالات دفعة واحدة
