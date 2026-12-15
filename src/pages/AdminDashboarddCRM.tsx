@@ -145,6 +145,8 @@ const getInitialNewClientForm = (defaultProjectId = "") => ({
   agreement_start_date: new Date().toISOString().split("T")[0],
   payment_interval_months: "3",
   agreement_years: "2",
+  installment_mode: "equal" as "equal" | "custom",
+  custom_percentages: ["25", "15", "10", "10", "10", "10", "10", "5", "5"], // أول خانة هي Down Payment
   memo: "",
 });
 
@@ -596,14 +598,44 @@ export function AdminDashboardd() {
         Number(newClientForm.payment_interval_months) || 1,
       );
       const yearsNum = Math.max(1, Number(newClientForm.agreement_years) || 2);
-      const installmentCount = Math.floor((yearsNum * 12) / intervalNum);
+      const intervalNum = Math.max(
+        1,
+        Number(newClientForm.payment_interval_months) || 1,
+      );
+      const yearsNum = Math.max(1, Number(newClientForm.agreement_years) || 2);
+      const isCustomMode =
+        newClientForm.payment_type === "Progressive Payment" &&
+        newClientForm.installment_mode === "custom";
+
+      const validPercentages = newClientForm.custom_percentages
+        .map((p) => Number(p) || 0)
+        .filter((p) => p > 0);
+
+      const totalPctSum = validPercentages.reduce((acc, v) => acc + v, 0);
+
+      if (isCustomMode && Math.abs(totalPctSum - 100) > 0.01) {
+        alert(
+          `⚠️ Total percentages must equal 100% (Current total: ${totalPctSum}%).`,
+        );
+        setIsSavingNewClient(false);
+        return;
+      }
+
+      const installmentCount = isCustomMode
+        ? Math.max(0, validPercentages.length - 1) // الخانة الأولى هي Down Payment وباقي الخانات هي الأقساط
+        : Math.floor((yearsNum * 12) / intervalNum);
+
       const intervalLabel =
         intervalNum === 1 ? "Every 1 Month" : `Every ${intervalNum} Months`;
+
+      const percentagesSuffix = isCustomMode
+        ? ` | Percentages: ${validPercentages.join(",")}`
+        : "";
 
       const formattedInstallmentPlan =
         newClientForm.payment_type === "Full Payment"
           ? "Full Cash"
-          : `Start: ${newClientForm.agreement_start_date} | ${intervalLabel} (${yearsNum} Years Agreement, ${installmentCount} Installments)`;
+          : `Start: ${newClientForm.agreement_start_date} | ${intervalLabel} (${yearsNum} Years Agreement, ${installmentCount} Installments)${percentagesSuffix}`;
 
       // 1. Upload receipt file if selected
       if (newClientReceiptFile) {
@@ -627,9 +659,18 @@ export function AdminDashboardd() {
       const totalNum = newClientForm.total_payment
         ? Number(newClientForm.total_payment.replace(/,/g, ""))
         : null;
+      const totalNum = newClientForm.total_payment
+        ? Number(newClientForm.total_payment.replace(/,/g, ""))
+        : null;
+
+      const computedDownFromPct =
+        isCustomMode && totalNum && validPercentages.length > 0
+          ? Math.round((totalNum * validPercentages[0]) / 100)
+          : null;
+
       const downNum = newClientForm.down_payment
         ? Number(newClientForm.down_payment.replace(/,/g, ""))
-        : null;
+        : computedDownFromPct;
 
       // 2. Insert lead into `leads` (omitting `marketer_type` as it does not exist in `leads`)
       const { data: insertedLead, error: leadError } = await supabase
@@ -1311,21 +1352,37 @@ export function AdminDashboardd() {
     const monthsMatch = plan.match(/Every\s+(\d+)\s+Month/i);
     const yearsMatch = plan.match(/\((\d+)\s+Years/i);
     const countMatch = plan.match(/(\d+)\s+Installments/i);
+    const pctMatch = plan.match(/Percentages:\s*([\d.,]+)/i);
 
     if (!startMatch || !monthsMatch) return [];
 
     const startDateStr = startMatch[1];
     const intervalMonths = Math.max(1, Number(monthsMatch[1]));
     const years = yearsMatch ? Number(yearsMatch[1]) : 2;
-    const totalInstallments = countMatch
-      ? Number(countMatch[1])
-      : Math.floor((years * 12) / intervalMonths);
+    const customPcts = pctMatch
+      ? pctMatch[1]
+          .split(",")
+          .map((n) => Number(n.trim()))
+          .filter((n) => !isNaN(n) && n > 0)
+      : [];
+
+    const totalInstallments =
+      customPcts.length > 1
+        ? customPcts.length - 1
+        : countMatch
+          ? Number(countMatch[1])
+          : Math.floor((years * 12) / intervalMonths);
 
     const [y, m, d] = startDateStr.split("-").map(Number);
     const totalVal = Number(client.total_payment) || 0;
-    const downVal = Number(client.down_payment) || 0;
+    const downVal =
+      Number(client.down_payment) ||
+      (customPcts.length > 0
+        ? Math.round((totalVal * customPcts[0]) / 100)
+        : 0);
+
     const remainingAfterDown = Math.max(0, totalVal - downVal);
-    const expectedInstallmentAmount =
+    const equalInstallmentAmount =
       totalInstallments > 0
         ? Math.round(remainingAfterDown / totalInstallments)
         : 0;
@@ -1335,10 +1392,11 @@ export function AdminDashboardd() {
       paymentName: string;
       dueDate: string;
       expectedAmount: number;
+      percentage?: number;
       isDownPayment?: boolean;
     }[] = [];
 
-    // 1. إضافة صف Down Payment في البداية إذا كان موجوداً
+    // 1. إضافة صف Down Payment في البداية
     const hasDownRecord = clientPayments.some((p) =>
       (p.payment_name || "").toLowerCase().includes("down"),
     );
@@ -1348,6 +1406,7 @@ export function AdminDashboardd() {
         paymentName: "Down Payment",
         dueDate: startDateStr,
         expectedAmount: downVal,
+        percentage: customPcts[0],
         isDownPayment: true,
       });
     }
@@ -1359,11 +1418,18 @@ export function AdminDashboardd() {
       const mm = String(due.getMonth() + 1).padStart(2, "0");
       const dd = String(due.getDate()).padStart(2, "0");
 
+      const pctForThisInstallment = customPcts[i];
+      const expectedAmt =
+        pctForThisInstallment !== undefined && totalVal > 0
+          ? Math.round((totalVal * pctForThisInstallment) / 100)
+          : equalInstallmentAmount;
+
       schedule.push({
         index: i,
         paymentName: getOrdinalPaymentName(i),
         dueDate: `${yyyy}-${mm}-${dd}`,
-        expectedAmount: expectedInstallmentAmount,
+        expectedAmount: expectedAmt,
+        percentage: pctForThisInstallment,
       });
     }
 
@@ -3012,6 +3078,179 @@ export function AdminDashboardd() {
                       Installments
                     </span>
                   </div>
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setNewClientForm({
+                          ...newClientForm,
+                          installment_mode: "equal",
+                        })
+                      }
+                      className={`px-3 py-1 rounded text-[11px] font-bold border transition ${
+                        newClientForm.installment_mode === "equal"
+                          ? "bg-purple-700 text-white border-purple-700"
+                          : "bg-white text-purple-800 border-purple-300"
+                      }`}
+                    >
+                      ⚖️ Equal Installments
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setNewClientForm({
+                          ...newClientForm,
+                          installment_mode: "custom",
+                        })
+                      }
+                      className={`px-3 py-1 rounded text-[11px] font-bold border transition ${
+                        newClientForm.installment_mode === "custom"
+                          ? "bg-purple-700 text-white border-purple-700"
+                          : "bg-white text-purple-800 border-purple-300"
+                      }`}
+                    >
+                      📊 Custom % Per Payment (e.g. 25%, 15%, 10%...)
+                    </button>
+                  </div>
+
+                  {newClientForm.installment_mode === "custom" &&
+                    (() => {
+                      const totalPct = newClientForm.custom_percentages.reduce(
+                        (sum, p) => sum + (Number(p) || 0),
+                        0,
+                      );
+                      const totalPriceNum =
+                        Number(newClientForm.total_payment.replace(/,/g, "")) ||
+                        0;
+
+                      return (
+                        <div className="bg-white p-3 rounded-lg border border-purple-300 space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-purple-900 text-[11px]">
+                              Define Percentage for Each Payment:
+                            </span>
+                            <span
+                              className={`text-[11px] font-extrabold px-2 py-0.5 rounded ${
+                                totalPct === 100
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-rose-100 text-rose-700"
+                              }`}
+                            >
+                              Total: {totalPct}%{" "}
+                              {totalPct === 100 ? "✓" : "(Must be 100%)"}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
+                            {newClientForm.custom_percentages.map(
+                              (pct, idx) => {
+                                const pctNum = Number(pct) || 0;
+                                const calcAmount =
+                                  totalPriceNum > 0
+                                    ? Math.round((totalPriceNum * pctNum) / 100)
+                                    : 0;
+
+                                return (
+                                  <div
+                                    key={idx}
+                                    className="flex flex-col bg-slate-50 p-2 rounded border border-slate-200"
+                                  >
+                                    <div className="flex items-center justify-between mb-1">
+                                      <span className="text-[10px] font-extrabold text-slate-700">
+                                        {idx === 0
+                                          ? "Down Payment"
+                                          : getOrdinalPaymentName(idx)}
+                                      </span>
+                                      {newClientForm.custom_percentages.length >
+                                        2 && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const updated =
+                                              newClientForm.custom_percentages.filter(
+                                                (_, i) => i !== idx,
+                                              );
+                                            setNewClientForm({
+                                              ...newClientForm,
+                                              custom_percentages: updated,
+                                            });
+                                          }}
+                                          className="text-rose-500 hover:text-rose-700 font-bold text-[10px]"
+                                        >
+                                          ✕
+                                        </button>
+                                      )}
+                                    </div>
+
+                                    <div className="flex items-center gap-1">
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        min={0}
+                                        max={100}
+                                        value={pct}
+                                        onChange={(e) => {
+                                          const updated = [
+                                            ...newClientForm.custom_percentages,
+                                          ];
+                                          updated[idx] = e.target.value;
+                                          const newDownVal =
+                                            idx === 0 && totalPriceNum > 0
+                                              ? formatCommaNumber(
+                                                  String(
+                                                    Math.round(
+                                                      (totalPriceNum *
+                                                        (Number(
+                                                          e.target.value,
+                                                        ) || 0)) /
+                                                        100,
+                                                    ),
+                                                  ),
+                                                )
+                                              : newClientForm.down_payment;
+
+                                          setNewClientForm({
+                                            ...newClientForm,
+                                            custom_percentages: updated,
+                                            down_payment: newDownVal,
+                                          });
+                                        }}
+                                        className="w-full p-1 border border-purple-300 rounded text-xs font-bold text-center"
+                                      />
+                                      <span className="text-xs font-bold text-slate-600">
+                                        %
+                                      </span>
+                                    </div>
+
+                                    {totalPriceNum > 0 && (
+                                      <span className="text-[9px] text-emerald-700 font-semibold mt-1 truncate">
+                                        {calcAmount.toLocaleString()} ETB
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              },
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setNewClientForm({
+                                ...newClientForm,
+                                custom_percentages: [
+                                  ...newClientForm.custom_percentages,
+                                  "10",
+                                ],
+                              })
+                            }
+                            className="px-2.5 py-1 bg-purple-100 hover:bg-purple-200 text-purple-900 font-bold text-[11px] rounded transition"
+                          >
+                            + Add Another Installment
+                          </button>
+                        </div>
+                      );
+                    })()}
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
@@ -3390,11 +3629,11 @@ export function AdminDashboardd() {
                                         {row.isDownPayment
                                           ? "💰 Down Payment"
                                           : row.paymentName}
-                                        {isRowSelected && (
-                                          <span className="ml-1.5 text-[9px] bg-indigo-600 text-white px-1.5 py-0.5 rounded">
-                                            Selected
+                                        {row.percentage ? (
+                                          <span className="ml-1.5 text-[10px] bg-purple-100 text-purple-800 px-1.5 py-0.5 rounded font-black">
+                                            {row.percentage}%
                                           </span>
-                                        )}
+                                        ) : null}
                                       </td>
 
                                       {/* التاريخ */}
