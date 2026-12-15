@@ -598,11 +598,7 @@ export function AdminDashboardd() {
         Number(newClientForm.payment_interval_months) || 1,
       );
       const yearsNum = Math.max(1, Number(newClientForm.agreement_years) || 2);
-      const intervalNum = Math.max(
-        1,
-        Number(newClientForm.payment_interval_months) || 1,
-      );
-      const yearsNum = Math.max(1, Number(newClientForm.agreement_years) || 2);
+      
       const isCustomMode =
         newClientForm.payment_type === "Progressive Payment" &&
         newClientForm.installment_mode === "custom";
@@ -656,9 +652,6 @@ export function AdminDashboardd() {
 
       const selectedProj = projects.find((p) => p.id === targetProjectId);
 
-      const totalNum = newClientForm.total_payment
-        ? Number(newClientForm.total_payment.replace(/,/g, ""))
-        : null;
       const totalNum = newClientForm.total_payment
         ? Number(newClientForm.total_payment.replace(/,/g, ""))
         : null;
@@ -3531,6 +3524,7 @@ export function AdminDashboardd() {
                                 amount: matchedPay
                                   ? Number(matchedPay.amount)
                                   : slot.expectedAmount,
+                                percentage: slot.percentage,
                                 paidRecord: matchedPay || null,
                                 isDownPayment: Boolean(slot.isDownPayment),
                               };
@@ -3542,6 +3536,7 @@ export function AdminDashboardd() {
                                 getOrdinalPaymentName(idx + 1),
                               date: pay.date,
                               amount: Number(pay.amount),
+                              percentage: undefined,
                               paidRecord: pay,
                               isDownPayment: (pay.payment_name || "")
                                 .toLowerCase()
