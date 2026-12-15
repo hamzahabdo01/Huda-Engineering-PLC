@@ -173,6 +173,44 @@ export function AdminDashboardd() {
     "full",
   );
 
+  const [customScheduleAmounts, setCustomScheduleAmounts] = useState<
+    Record<string, string>
+  >({});
+  const [editingAmountKey, setEditingAmountKey] = useState<string | null>(null);
+  
+  const handleUpdateExistingPaymentAmount = async (
+    paymentId: string,
+    newAmount: number,
+  ) => {
+    if (!selectedClientForPayment || isNaN(newAmount) || newAmount < 0) return;
+
+    const { error } = await supabase
+      .from("payments")
+      .update({ amount: newAmount })
+      .eq("id", paymentId);
+
+    if (error) {
+      alert("Error updating payment amount: " + error.message);
+      return;
+    }
+
+    setClientPayments((prev) =>
+      prev.map((p) => (p.id === paymentId ? { ...p, amount: newAmount } : p)),
+    );
+    setMarketerClients((prev) =>
+      prev.map((c) =>
+        c.id === selectedClientForPayment.id
+          ? {
+              ...c,
+              payments: (c.payments || []).map((p) =>
+                p.id === paymentId ? { ...p, amount: newAmount } : p,
+              ),
+            }
+          : c,
+      ),
+    );
+  };
+
   const [isAddPricingClientOpen, setIsAddPricingClientOpen] = useState(false);
   const [isSavingNewClient, setIsSavingNewClient] = useState(false);
   const [newClientForm, setNewClientForm] = useState(() =>
@@ -3086,15 +3124,77 @@ export function AdminDashboardd() {
                                         </td>
 
                                         {/* المبلغ */}
-                                        <td
-                                          className={`p-2.5 border font-bold whitespace-nowrap ${
-                                            isPaid
-                                              ? "text-emerald-700"
-                                              : "text-slate-600"
-                                          }`}
-                                        >
-                                          {row.amount.toLocaleString()} ETB
-                                        </td>
+                                        {(() => {
+                                          const rawInput =
+                                            customScheduleAmounts[row.key] !==
+                                            undefined
+                                              ? customScheduleAmounts[row.key]
+                                              : String(row.amount);
+                                          const numericAmount =
+                                            Number(
+                                              String(rawInput).replace(
+                                                /[^\d.]/g,
+                                                "",
+                                              ),
+                                            ) || row.amount;
+
+                                          return editingAmountKey ===
+                                            row.key ? (
+                                            <input
+                                              type="number"
+                                              autoFocus
+                                              value={rawInput}
+                                              onChange={(e) =>
+                                                setCustomScheduleAmounts(
+                                                  (prev) => ({
+                                                    ...prev,
+                                                    [row.key]: e.target.value,
+                                                  }),
+                                                )
+                                              }
+                                              onBlur={() => {
+                                                setEditingAmountKey(null);
+                                                if (isPaid && row.paidRecord) {
+                                                  handleUpdateExistingPaymentAmount(
+                                                    row.paidRecord.id,
+                                                    numericAmount,
+                                                  );
+                                                }
+                                              }}
+                                              onKeyDown={(e) => {
+                                                if (e.key === "Enter") {
+                                                  setEditingAmountKey(null);
+                                                  if (
+                                                    isPaid &&
+                                                    row.paidRecord
+                                                  ) {
+                                                    handleUpdateExistingPaymentAmount(
+                                                      row.paidRecord.id,
+                                                      numericAmount,
+                                                    );
+                                                  }
+                                                }
+                                              }}
+                                              className="w-28 px-2 py-1 border border-purple-500 rounded bg-white text-slate-900 font-bold text-xs outline-none"
+                                            />
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setEditingAmountKey(row.key)
+                                              }
+                                              title="Click to edit amount (e.g. 20%)"
+                                              className={`text-left font-bold underline decoration-dashed hover:text-purple-700 cursor-pointer ${
+                                                isPaid
+                                                  ? "text-emerald-700"
+                                                  : "text-slate-700"
+                                              }`}
+                                            >
+                                              {numericAmount.toLocaleString()}{" "}
+                                              ETB
+                                            </button>
+                                          );
+                                        })()}
 
                                         {/* عمود الإيصال + زر الدفع المباشر + زر الحذف */}
                                         <td className="p-2.5 px-7 border text-center relative">
