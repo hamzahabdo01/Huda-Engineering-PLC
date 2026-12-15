@@ -178,6 +178,16 @@ export function AdminDashboardd() {
   >({});
   const [editingAmountKey, setEditingAmountKey] = useState<string | null>(null);
   
+  const getTargetPaymentNameForForm = () => {
+    if (selectedScheduleSlot && !selectedScheduleSlot.paidRecordId) {
+      return selectedScheduleSlot.paymentName;
+    }
+    const regularPaymentsCount = clientPayments.filter(
+      (p) => !(p.payment_name || "").toLowerCase().includes("down"),
+    ).length;
+    return getOrdinalPaymentName(regularPaymentsCount + 1);
+  };
+
   const handleUpdateExistingPaymentAmount = async (
     paymentId: string,
     newAmount: number,
@@ -1074,8 +1084,7 @@ export function AdminDashboardd() {
         finalReceiptUrl = selectedExistingReceiptUrl;
       }
 
-      const nextPaymentNumber = clientPayments.length + 1;
-      const paymentName = getOrdinalPaymentName(nextPaymentNumber);
+      const paymentName = getTargetPaymentNameForForm();
 
       const { data: newPayment, error: dbError } = await supabase
         .from("payments")
@@ -3499,7 +3508,7 @@ export function AdminDashboardd() {
                         <p className="text-[11px] text-slate-400 mb-4">
                           Next entry will save as:{" "}
                           <span className="text-emerald-300 font-extrabold underline">
-                            {getOrdinalPaymentName(clientPayments.length + 1)}
+                            {getTargetPaymentNameForForm()}
                           </span>
                         </p>
 
@@ -3690,7 +3699,7 @@ export function AdminDashboardd() {
                           >
                             {isSavingPayment
                               ? "⏳ Saving..."
-                              : `Save as ${getOrdinalPaymentName(clientPayments.length + 1)}`}
+                              : `Save as ${getTargetPaymentNameForForm()}`}
                           </button>
                         </form>
                       </div>
