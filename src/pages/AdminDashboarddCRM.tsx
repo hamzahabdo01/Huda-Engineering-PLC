@@ -158,6 +158,13 @@ export function AdminDashboardd() {
     return Number(digitsOnly).toLocaleString("en-US");
   };
 
+  const [selectedScheduleSlot, setSelectedScheduleSlot] = useState<{
+    paymentName: string;
+    dueDate: string;
+    amount: number;
+    paidRecordId?: string;
+  } | null>(null);
+
   const [floors, setFloors] = useState<Floor[]>([]);
   const [unitTypes, setUnitTypes] = useState<UnitType[]>([]);
   const [matrix, setMatrix] = useState<Record<string, UnitStatus>>({});
@@ -264,7 +271,7 @@ export function AdminDashboardd() {
 
   const [newPaymentDate, setNewPaymentDate] = useState<string>("");
   const [newPaymentAmount, setNewPaymentAmount] = useState<string>("");
-  const [newReceiptFile, setNewReceiptFile] = useState<File | null>(null);
+  const [newPaymentFiles, setNewPaymentFiles] = useState<FileList | null>(null);
   const [selectedExistingReceiptUrl, setSelectedExistingReceiptUrl] =
     useState<string>("");
   const [isSavingPayment, setIsSavingPayment] = useState<boolean>(false);
@@ -550,7 +557,7 @@ export function AdminDashboardd() {
 
       setNewPaymentDate(new Date().toISOString().split("T")[0]);
       setNewPaymentAmount("");
-      setNewReceiptFile(null);
+      setNewPaymentFiles(null);
       setSelectedExistingReceiptUrl("");
     }
   }, [selectedClientForPayment]);
@@ -1058,68 +1065,147 @@ export function AdminDashboardd() {
 
   const handleAddPaymentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedClientForPayment) return;
+    if (!selectedClientForPayment || !newPaymentDate || !newPaymentAmount) {
+      alert("Please fill in both Date and Amount.");
+      return;
+    }
+
+    const parsedAmount = Number(
+      String(newPaymentAmount).replace(/[^\d.]/g, ""),
+    );
+    if (isNaN(parsedAmount) || parsedAmount < 0) {
+      alert("Please enter a valid amount.");
+      return;
+    }
 
     setIsSavingPayment(true);
-
     try {
-      let finalReceiptUrl: string | null = null;
-
-      if (newReceiptFile) {
-        const fileExt = newReceiptFile.name.split(".").pop();
-        const filePath = `receipts/${Date.now()}_${Math.random().toString(36).substring(2)}.${fileExt}`;
-
-        const { data, error } = await supabase.storage
-          .from("receipts")
-          .upload(filePath, newReceiptFile);
-
-        if (!error && data) {
-          const { data: publicUrlData } = supabase.storage
-            .from("receipts")
-            .getPublicUrl(filePath);
-
-          finalReceiptUrl = publicUrlData.publicUrl;
-        }
-      } else if (selectedExistingReceiptUrl) {
-        finalReceiptUrl = selectedExistingReceiptUrl;
+      // 1. رفع أي ملفات جديدة محددة (يدعم ملف واحد أو عدة ملفات)
+      let uploadedUrls: string[] = [];
+      if (newPaymentFiles && newPaymentFiles.length > 0) {
+        uploadedUrls = await uploadMultipleReceipts(newPaymentFiles);
+      }
+      if (selectedExistingReceiptUrl) {
+        uploadedUrls.push(selectedExistingReceiptUrl);
       }
 
-      const paymentName = getTargetPaymentNameForForm();
-
-      const { data: newPayment, error: dbError } = await supabase
-        .from("payments")
-        .insert([
-          {
-            lead_id: selectedClientForPayment.id,
-            payment_name: paymentName,
-            date: newPaymentDate,
-            amount: Number(newPaymentAmount),
-            receipt_url: finalReceiptUrl,
-          },
-        ])
-        .select()
-        .single();
-
-      if (dbError) {
-        console.error("Error saving payment:", dbError);
-        alert("Error saving payment to database!");
-        return;
-      }
-
-      if (newPayment) {
-        setClientPayments((prev) => [...prev, newPayment]);
-        setMarketerClients((prev) =>
-          prev.map((c) =>
-            c.id === selectedClientForPayment.id
-              ? { ...c, payments: [...(c.payments || []), newPayment] }
-              : c,
-          ),
+      // الحالة أ: الصف المحدد مدفوع مسبقاً -> تحديث السجل وإضافة الإيصالات الجديدة إليه
+      if (selectedScheduleSlot?.paidRecordId) {
+        const existingPay = clientPayments.find(
+          (p) => p.id === selectedScheduleSlot.paidRecordId,
         );
+        const prevUrls = parseReceiptUrls(existingPay?.receipt_url);
+        const mergedReceipts = serializeReceiptUrls([
+          ...prevUrls,
+          ...uploadedUrls,
+        ]);
+
+        const { data: updatedPay, error: updateErr } = await supabase
+          .from("payments")
+          .update({
+            date: newPaymentDate,
+            amount: parsedAmount,
+            receipt_url: mergedReceipts,
+          })
+          .eq("id", selectedScheduleSlot.paidRecordId)
+          .select()
+          .single();
+
+        if (updateErr) {
+          alert("Error updating payment: " + updateErr.message);
+          return;
+        }
+
+        // تحديث down_payment في جدول leads إذا كانت الدفعة هي Down Payment
+        const isDown = (selectedScheduleSlot.paymentName || "")
+          .toLowerCase()
+          .includes("down");
+        if (isDown) {
+          await supabase
+            .from("leads")
+            .update({ down_payment: parsedAmount })
+            .eq("id", selectedClientForPayment.id);
+
+          setSelectedClientForPayment((prev) =>
+            prev ? { ...prev, down_payment: parsedAmount } : prev,
+          );
+        }
+
+        if (updatedPay) {
+          setClientPayments((prev) =>
+            prev.map((p) => (p.id === updatedPay.id ? updatedPay : p)),
+          );
+          setMarketerClients((prev) =>
+            prev.map((c) =>
+              c.id === selectedClientForPayment.id
+                ? {
+                    ...c,
+                    ...(isDown ? { down_payment: parsedAmount } : {}),
+                    payments: (c.payments || []).map((p) =>
+                      p.id === updatedPay.id ? updatedPay : p,
+                    ),
+                  }
+                : c,
+            ),
+          );
+        }
+      } else {
+        // الحالة ب: صف غير مدفوع (Due) أو إدخال جديد -> إنشاء سجل جديد بالاسم المستهدف
+        const paymentName = getTargetPaymentNameForForm();
+        const serializedReceipts = serializeReceiptUrls(uploadedUrls);
+
+        const { data: newPayment, error: dbError } = await supabase
+          .from("payments")
+          .insert([
+            {
+              lead_id: selectedClientForPayment.id,
+              payment_name: paymentName,
+              date: newPaymentDate,
+              amount: parsedAmount,
+              receipt_url: serializedReceipts,
+            },
+          ])
+          .select()
+          .single();
+
+        if (dbError) {
+          alert("Error saving payment: " + dbError.message);
+          return;
+        }
+
+        const isDown = paymentName.toLowerCase().includes("down");
+        if (isDown) {
+          await supabase
+            .from("leads")
+            .update({ down_payment: parsedAmount })
+            .eq("id", selectedClientForPayment.id);
+
+          setSelectedClientForPayment((prev) =>
+            prev ? { ...prev, down_payment: parsedAmount } : prev,
+          );
+        }
+
+        if (newPayment) {
+          setClientPayments((prev) => [...prev, newPayment]);
+          setMarketerClients((prev) =>
+            prev.map((c) =>
+              c.id === selectedClientForPayment.id
+                ? {
+                    ...c,
+                    ...(isDown ? { down_payment: parsedAmount } : {}),
+                    payments: [...(c.payments || []), newPayment],
+                  }
+                : c,
+            ),
+          );
+        }
       }
 
-      setNewReceiptFile(null);
-      setSelectedExistingReceiptUrl("");
+      // إعادة تعيين الحقول وتحديد الصف بعد الحفظ
       setNewPaymentAmount("");
+      setNewPaymentFiles(null);
+      setSelectedExistingReceiptUrl("");
+      setSelectedScheduleSlot(null);
     } finally {
       setIsSavingPayment(false);
     }
@@ -1160,12 +1246,7 @@ export function AdminDashboardd() {
     );
   };
 
-  const [selectedScheduleSlot, setSelectedScheduleSlot] = useState<{
-    paymentName: string;
-    dueDate: string;
-    amount: number;
-    paidRecordId?: string;
-  } | null>(null);
+  
 
   // تحليل جميع روابط الإيصالات المخزنة في حقل receipt_url (سواء رابط واحد أو عدة روابط)
   const parseReceiptUrls = (raw?: string | null): string[] => {
@@ -3502,14 +3583,40 @@ export function AdminDashboardd() {
 
                     <div className="bg-slate-900 text-white p-5 rounded-xl border border-slate-700 shadow-md flex flex-col justify-between">
                       <div>
-                        <h4 className="font-bold text-amber-400 text-sm mb-1">
-                          ➕ Add Payment Entry
-                        </h4>
+                        <div className="flex items-center justify-between mb-1">
+                          <h4 className="font-bold text-amber-400 text-sm">
+                            ➕ Add Payment Entry
+                          </h4>
+                          {selectedScheduleSlot && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedScheduleSlot(null);
+                                setNewPaymentAmount("");
+                              }}
+                              className="text-[10px] bg-slate-700 hover:bg-slate-600 text-slate-200 px-2 py-0.5 rounded font-bold transition"
+                            >
+                              Clear Selection
+                            </button>
+                          )}
+                        </div>
+
                         <p className="text-[11px] text-slate-400 mb-4">
-                          Next entry will save as:{" "}
-                          <span className="text-emerald-300 font-extrabold underline">
-                            {getTargetPaymentNameForForm()}
-                          </span>
+                          {selectedScheduleSlot?.paidRecordId ? (
+                            <>
+                              Updating & attaching to:{" "}
+                              <span className="text-amber-300 font-extrabold underline">
+                                {selectedScheduleSlot.paymentName}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              Next entry will save as:{" "}
+                              <span className="text-emerald-300 font-extrabold underline">
+                                {getTargetPaymentNameForForm()}
+                              </span>
+                            </>
+                          )}
                         </p>
 
                         <form
@@ -3549,36 +3656,44 @@ export function AdminDashboardd() {
 
                           <div>
                             <label className="block text-[11px] font-bold text-slate-300 mb-1">
-                              3. Receipt File (Upload New or Select Existing)
+                              3. Receipt File(s) (Upload New or Select Existing)
                             </label>
 
                             <div className="mb-3">
                               <input
                                 type="file"
+                                multiple
                                 accept="image/*,.pdf"
                                 onChange={(e) => {
-                                  const file = e.target.files?.[0];
-                                  if (file) {
-                                    setNewReceiptFile(file);
+                                  setNewPaymentFiles(e.target.files);
+                                  if (
+                                    e.target.files &&
+                                    e.target.files.length > 0
+                                  ) {
                                     setSelectedExistingReceiptUrl("");
                                   }
                                 }}
                                 className="block w-full text-xs text-slate-300 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-indigo-600 file:text-white hover:file:bg-indigo-500 cursor-pointer bg-slate-800 border border-slate-700 rounded-lg"
                               />
-                              {newReceiptFile && (
-                                <div className="flex items-center justify-between mt-1.5 text-[10px] text-emerald-400">
-                                  <span className="truncate">
-                                    ✓ New file: {newReceiptFile.name}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => setNewReceiptFile(null)}
-                                    className="text-rose-400 hover:text-rose-300 font-bold ml-2"
-                                  >
-                                    Clear
-                                  </button>
-                                </div>
-                              )}
+                              {newPaymentFiles &&
+                                newPaymentFiles.length > 0 && (
+                                  <div className="flex items-center justify-between mt-1.5 text-[10px] text-emerald-400">
+                                    <span className="truncate">
+                                      ✓ Selected {newPaymentFiles.length}{" "}
+                                      file(s):{" "}
+                                      {Array.from(newPaymentFiles)
+                                        .map((f) => f.name)
+                                        .join(", ")}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setNewPaymentFiles(null)}
+                                      className="text-rose-400 hover:text-rose-300 font-bold ml-2"
+                                    >
+                                      Clear
+                                    </button>
+                                  </div>
+                                )}
                             </div>
 
                             {(() => {
@@ -3601,11 +3716,14 @@ export function AdminDashboardd() {
                                     <div className="flex flex-col gap-1.5 max-h-40 overflow-y-auto pr-1">
                                       {existingReceipts.map((rf, idx) => {
                                         const isSelected =
-                                          !newReceiptFile &&
+                                          (!newPaymentFiles ||
+                                            newPaymentFiles.length === 0) &&
                                           selectedExistingReceiptUrl === rf.url;
                                         const usedInPayment =
-                                          clientPayments.find(
-                                            (p) => p.receipt_url === rf.url,
+                                          clientPayments.find((p) =>
+                                            parseReceiptUrls(
+                                              p.receipt_url,
+                                            ).includes(rf.url),
                                           );
 
                                         return (
@@ -3620,7 +3738,7 @@ export function AdminDashboardd() {
                                                 setSelectedExistingReceiptUrl(
                                                   rf.url,
                                                 );
-                                                setNewReceiptFile(null);
+                                                setNewPaymentFiles(null);
                                               }
                                             }}
                                             className={`flex items-center justify-between gap-2 p-2 rounded border text-xs cursor-pointer transition ${
@@ -3638,7 +3756,7 @@ export function AdminDashboardd() {
                                                   setSelectedExistingReceiptUrl(
                                                     rf.url,
                                                   );
-                                                  setNewReceiptFile(null);
+                                                  setNewPaymentFiles(null);
                                                 }}
                                                 onClick={(e) =>
                                                   e.stopPropagation()
@@ -3695,11 +3813,17 @@ export function AdminDashboardd() {
                           <button
                             type="submit"
                             disabled={isSavingPayment}
-                            className="w-full mt-2 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold py-2.5 rounded-lg text-xs transition shadow-md flex items-center justify-center gap-2"
+                            className={`w-full mt-2 font-extrabold py-2.5 rounded-lg text-xs transition shadow-md flex items-center justify-center gap-2 text-white ${
+                              selectedScheduleSlot?.paidRecordId
+                                ? "bg-amber-600 hover:bg-amber-500"
+                                : "bg-emerald-600 hover:bg-emerald-500"
+                            }`}
                           >
                             {isSavingPayment
                               ? "⏳ Saving..."
-                              : `Save as ${getTargetPaymentNameForForm()}`}
+                              : selectedScheduleSlot?.paidRecordId
+                                ? `Update & Attach to ${selectedScheduleSlot.paymentName}`
+                                : `Save as ${getTargetPaymentNameForForm()}`}
                           </button>
                         </form>
                       </div>
