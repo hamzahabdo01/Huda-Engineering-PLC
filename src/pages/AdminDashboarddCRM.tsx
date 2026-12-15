@@ -837,11 +837,27 @@ export function AdminDashboardd() {
     );
     if (!confirmDelete) return;
 
-    const { error } = await supabase.from("leads").delete().eq("id", clientId);
+    // 1. حذف الدفعات والإيصالات المرتبطة بالعميل أولاً لتجنب قيود Foreign Key
+    await supabase.from("payments").delete().eq("lead_id", clientId);
+    await supabase.from("receipts").delete().eq("lead_id", clientId);
+
+    // 2. حذف العميل مع .select() للتأكد من أن الصف انحذف فعلياً
+    const { data, error } = await supabase
+      .from("leads")
+      .delete()
+      .eq("id", clientId)
+      .select();
 
     if (error) {
       console.error("Error deleting pricing record:", error);
       alert("Error deleting record: " + error.message);
+      return;
+    }
+
+    if (!data || data.length === 0) {
+      alert(
+        "⚠️ Could not delete from database! Please check DELETE RLS policy on the 'leads' table in Supabase.",
+      );
       return;
     }
 
