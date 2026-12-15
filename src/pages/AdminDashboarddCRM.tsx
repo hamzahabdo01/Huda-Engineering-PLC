@@ -608,7 +608,7 @@ export function AdminDashboardd() {
         await supabase.from("payments").insert([
           {
             lead_id: insertedLead.id,
-            payment_name: "1st Payment",
+            payment_name: "Down Payment",
             date: new Date().toISOString().split("T")[0],
             amount: downNum,
             receipt_url: uploadedReceiptUrl,
@@ -1080,6 +1080,171 @@ export function AdminDashboardd() {
           : c,
       ),
     );
+  };
+
+  // استخراج جدول الأقساط المتوقعة من نص installment_plan
+  const generateProgressiveSchedule = (client: MarketerClient) => {
+    const plan = client.installment_plan || "";
+    const startMatch = plan.match(/Start:\s*(\d{4}-\d{2}-\d{2})/);
+    const monthsMatch = plan.match(/Every\s+(\d+)\s+Month/i);
+    const yearsMatch = plan.match(/\((\d+)\s+Years/i);
+    const countMatch = plan.match(/(\d+)\s+Installments/i);
+
+    if (!startMatch || !monthsMatch) return [];
+
+    const startDateStr = startMatch[1];
+    const intervalMonths = Math.max(1, Number(monthsMatch[1]));
+    const years = yearsMatch ? Number(yearsMatch[1]) : 2;
+    const totalInstallments = countMatch
+      ? Number(countMatch[1])
+      : Math.floor((years * 12) / intervalMonths);
+
+    const [y, m, d] = startDateStr.split("-").map(Number);
+    const totalVal = Number(client.total_payment) || 0;
+    const downVal = Number(client.down_payment) || 0;
+    const remainingAfterDown = Math.max(0, totalVal - downVal);
+    const expectedInstallmentAmount =
+      totalInstallments > 0
+        ? Math.round(remainingAfterDown / totalInstallments)
+        : 0;
+
+    const schedule: {
+      index: number;
+      paymentName: string;
+      dueDate: string;
+      expectedAmount: number;
+    }[] = [];
+
+    for (let i = 1; i <= totalInstallments; i++) {
+      const due = new Date(y, m - 1 + i * intervalMonths, d);
+      const yyyy = due.getFullYear();
+      const mm = String(due.getMonth() + 1).padStart(2, "0");
+      const dd = String(due.getDate()).padStart(2, "0");
+
+      schedule.push({
+        index: i,
+        paymentName: getOrdinalPaymentName(i),
+        dueDate: `${yyyy}-${mm}-${dd}`,
+        expectedAmount: expectedInstallmentAmount,
+      });
+    }
+
+    return schedule;
+  };
+
+  // رفع وإضافة Receipt مباشرة لدفعة مسجلة في الجدول
+  const handleAttachReceiptToPayment = async (
+    paymentId: string,
+    file: File,
+  ) => {
+    if (!selectedClientForPayment) return;
+
+    const fileExt = file.name.split(".").pop();
+    const filePath = `receipts/${Date.now()}_${Math.random().toString(36).substring(2)}.${fileExt}`;
+
+    const { data, error } = await supabase.storage
+      .from("receipts")
+      .upload(filePath, file);
+
+    if (error || !data) {
+      alert("Error uploading receipt: " + (error?.message || "Upload failed"));
+      return;
+    }
+
+    const { data: pubData } = supabase.storage
+      .from("receipts")
+      .getPublicUrl(filePath);
+    const receiptUrl = pubData.publicUrl;
+
+    const { error: updateErr } = await supabase
+      .from("payments")
+      .update({ receipt_url: receiptUrl })
+      .eq("id", paymentId);
+
+    if (updateErr) {
+      alert("Error updating payment receipt: " + updateErr.message);
+      return;
+    }
+
+    setClientPayments((prev) =>
+      prev.map((p) =>
+        p.id === paymentId ? { ...p, receipt_url: receiptUrl } : p,
+      ),
+    );
+    setMarketerClients((prev) =>
+      prev.map((c) =>
+        c.id === selectedClientForPayment.id
+          ? {
+              ...c,
+              payments: (c.payments || []).map((p) =>
+                p.id === paymentId ? { ...p, receipt_url: receiptUrl } : p,
+              ),
+            }
+          : c,
+      ),
+    );
+  };
+
+  // تسجيل قسط مجدول كمدفوع بضغطة واحدة (مع إمكانية إرفاق Receipt)
+  const handleMarkScheduledInstallmentPaid = async (
+    paymentName: string,
+    dueDate: string,
+    amount: number,
+    file?: File | null,
+  ) => {
+    if (!selectedClientForPayment) return;
+    setIsSavingPayment(true);
+
+    try {
+      let receiptUrl: string | null = null;
+
+      if (file) {
+        const fileExt = file.name.split(".").pop();
+        const filePath = `receipts/${Date.now()}_${Math.random().toString(36).substring(2)}.${fileExt}`;
+        const { data, error } = await supabase.storage
+          .from("receipts")
+          .upload(filePath, file);
+
+        if (!error && data) {
+          const { data: pubData } = supabase.storage
+            .from("receipts")
+            .getPublicUrl(filePath);
+          receiptUrl = pubData.publicUrl;
+        }
+      }
+
+      const { data: newPayment, error: dbError } = await supabase
+        .from("payments")
+        .insert([
+          {
+            lead_id: selectedClientForPayment.id,
+            payment_name: paymentName,
+            date: dueDate,
+            amount: amount,
+            receipt_url: receiptUrl,
+          },
+        ])
+        .select()
+        .single();
+
+      if (dbError) {
+        alert("Error saving payment: " + dbError.message);
+        return;
+      }
+
+      if (newPayment) {
+        setClientPayments((prev) => [...prev, newPayment]);
+        setMarketerClients((prev) =>
+          prev.map((c) =>
+            c.id === selectedClientForPayment.id
+              ? { ...c, payments: [...(c.payments || []), newPayment] }
+              : c,
+          ),
+        );
+      }
+    } finally {
+      setIsSavingPayment(false);
+    }
   };
 
   const getOrdinalFloorName = (num: number): string => {
@@ -2822,86 +2987,219 @@ export function AdminDashboardd() {
                         </span>
                       </h4>
 
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-xs text-left border border-slate-200 bg-white">
-                          <thead className="bg-slate-800 text-white uppercase font-bold text-[11px]">
-                            <tr>
-                              <th className="p-2.5 border">Payment #</th>
-                              <th className="p-2.5 border">Date</th>
-                              <th className="p-2.5 border">Amount (ETB)</th>
-                              <th className="p-2.5 border text-center">
-                                Receipt File
-                              </th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {clientPayments.length === 0 ? (
-                              <tr>
-                                <td
-                                  colSpan={4}
-                                  className="p-6 text-center text-slate-400 italic"
-                                >
-                                  No installment payments entered yet. Use the
-                                  form on the right to add payments.
-                                </td>
-                              </tr>
-                            ) : (
-                              clientPayments.map((pay, idx) => {
-                                const displayName =
-                                  pay.payment_name ||
-                                  getOrdinalPaymentName(idx + 1);
+                      {(() => {
+                        const scheduledInstallments =
+                          generateProgressiveSchedule(selectedClientForPayment);
+                        const hasSchedule = scheduledInstallments.length > 0;
 
-                                return (
-                                  <tr
-                                    key={pay.id || idx}
-                                    className="border-b hover:bg-slate-100 group"
-                                  >
-                                    <td className="p-2.5 border font-extrabold text-purple-900">
-                                      {displayName}
-                                    </td>
-                                    <td className="p-2.5 border font-medium text-slate-700">
-                                      {pay.date}
-                                    </td>
-                                    <td className="p-2.5 border font-bold text-emerald-700">
-                                      {Number(pay.amount).toLocaleString()} ETB
-                                    </td>
-                                    <td className="p-2.5 px-7 border text-center relative">
-                                      {pay.receipt_url ? (
-                                        <a
-                                          href={pay.receipt_url}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded font-bold text-[10px] inline-flex items-center gap-1 transition"
-                                        >
-                                          📄 View Receipt
-                                        </a>
-                                      ) : (
-                                        <span className="text-slate-400 italic text-[10px]">
-                                          No Receipt
-                                        </span>
-                                      )}
+                        // دمج الأقساط المجدولة مع أي دفعات إضافية مسجلة
+                        const rowsToRender = hasSchedule
+                          ? scheduledInstallments.map((slot) => {
+                              const matchedPay =
+                                clientPayments.find(
+                                  (p) =>
+                                    (p.payment_name || "").toLowerCase() ===
+                                    slot.paymentName.toLowerCase(),
+                                ) || clientPayments[slot.index - 1];
 
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          handleDeletePayment(
-                                            pay.id,
-                                            displayName,
-                                          )
-                                        }
-                                        className="text-red-600 hover:text-white hover:bg-red-600 font-bold px-1.5 py-0.5 rounded transition opacity-0 group-hover:opacity-100 absolute right-1.5 top-1/2 -translate-y-1/2"
-                                        title="Delete this payment"
-                                      >
-                                        ✕
-                                      </button>
+                              return {
+                                key: slot.paymentName,
+                                paymentName: slot.paymentName,
+                                date: matchedPay
+                                  ? matchedPay.date
+                                  : slot.dueDate,
+                                amount: matchedPay
+                                  ? Number(matchedPay.amount)
+                                  : slot.expectedAmount,
+                                paidRecord: matchedPay || null,
+                              };
+                            })
+                          : clientPayments.map((pay, idx) => ({
+                              key: pay.id || String(idx),
+                              paymentName:
+                                pay.payment_name ||
+                                getOrdinalPaymentName(idx + 1),
+                              date: pay.date,
+                              amount: Number(pay.amount),
+                              paidRecord: pay,
+                            }));
+
+                        return (
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-xs text-left border border-slate-200 bg-white">
+                              <thead className="bg-slate-800 text-white uppercase font-bold text-[11px]">
+                                <tr>
+                                  <th className="p-2.5 border">Status</th>
+                                  <th className="p-2.5 border">Payment #</th>
+                                  <th className="p-2.5 border">Date</th>
+                                  <th className="p-2.5 border">Amount (ETB)</th>
+                                  <th className="p-2.5 border text-center">
+                                    Receipt File
+                                  </th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {rowsToRender.length === 0 ? (
+                                  <tr>
+                                    <td
+                                      colSpan={5}
+                                      className="p-6 text-center text-slate-400 italic"
+                                    >
+                                      No installment payments entered yet. Use
+                                      the form on the right to add payments.
                                     </td>
                                   </tr>
-                                );
-                              })
-                            )}
-                          </tbody>
-                        </table>
-                      </div>
+                                ) : (
+                                  rowsToRender.map((row) => {
+                                    const isPaid = Boolean(row.paidRecord);
+
+                                    return (
+                                      <tr
+                                        key={row.key}
+                                        className={`border-b group transition ${
+                                          isPaid
+                                            ? "bg-emerald-50/40 hover:bg-emerald-50"
+                                            : "hover:bg-slate-100"
+                                        }`}
+                                      >
+                                        {/* عمود علامة الصح والحالة */}
+                                        <td className="p-2.5 border text-center whitespace-nowrap">
+                                          {isPaid ? (
+                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 font-extrabold text-[10px]">
+                                              ✅ Paid
+                                            </span>
+                                          ) : (
+                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 font-bold text-[10px]">
+                                              ⏳ Due
+                                            </span>
+                                          )}
+                                        </td>
+
+                                        {/* رقم الدفعة */}
+                                        <td className="p-2.5 border font-extrabold text-purple-900">
+                                          {row.paymentName}
+                                        </td>
+
+                                        {/* التاريخ */}
+                                        <td className="p-2.5 border font-medium text-slate-700 whitespace-nowrap">
+                                          {row.date}
+                                        </td>
+
+                                        {/* المبلغ */}
+                                        <td
+                                          className={`p-2.5 border font-bold whitespace-nowrap ${
+                                            isPaid
+                                              ? "text-emerald-700"
+                                              : "text-slate-600"
+                                          }`}
+                                        >
+                                          {row.amount.toLocaleString()} ETB
+                                        </td>
+
+                                        {/* عمود الإيصال + زر الدفع المباشر + زر الحذف */}
+                                        <td className="p-2.5 px-7 border text-center relative">
+                                          {isPaid && row.paidRecord ? (
+                                            <div className="inline-flex items-center justify-center gap-1.5 flex-wrap">
+                                              {row.paidRecord.receipt_url ? (
+                                                <a
+                                                  href={
+                                                    row.paidRecord.receipt_url
+                                                  }
+                                                  target="_blank"
+                                                  rel="noopener noreferrer"
+                                                  className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded font-bold text-[10px] inline-flex items-center gap-1 transition"
+                                                >
+                                                  📄 View Receipt
+                                                </a>
+                                              ) : (
+                                                <label className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded font-bold text-[10px] inline-flex items-center gap-1 cursor-pointer transition">
+                                                  ➕ Add Receipt
+                                                  <input
+                                                    type="file"
+                                                    accept="image/*,.pdf"
+                                                    className="hidden"
+                                                    onChange={(e) => {
+                                                      const f =
+                                                        e.target.files?.[0];
+                                                      if (f && row.paidRecord) {
+                                                        handleAttachReceiptToPayment(
+                                                          row.paidRecord.id,
+                                                          f,
+                                                        );
+                                                      }
+                                                    }}
+                                                  />
+                                                </label>
+                                              )}
+
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  row.paidRecord &&
+                                                  handleDeletePayment(
+                                                    row.paidRecord.id,
+                                                    row.paymentName,
+                                                  )
+                                                }
+                                                className="text-red-600 hover:text-white hover:bg-red-600 font-bold px-1.5 py-0.5 rounded transition opacity-0 group-hover:opacity-100 absolute right-1.5 top-1/2 -translate-y-1/2"
+                                                title="Delete this payment"
+                                              >
+                                                ✕
+                                              </button>
+                                            </div>
+                                          ) : (
+                                            <div className="inline-flex items-center justify-center gap-1.5 flex-wrap">
+                                              <button
+                                                type="button"
+                                                disabled={isSavingPayment}
+                                                onClick={() =>
+                                                  handleMarkScheduledInstallmentPaid(
+                                                    row.paymentName,
+                                                    new Date()
+                                                      .toISOString()
+                                                      .split("T")[0],
+                                                    row.amount,
+                                                  )
+                                                }
+                                                className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded font-bold text-[10px] transition"
+                                              >
+                                                ✓ Mark Paid
+                                              </button>
+
+                                              <label className="px-2 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded font-bold text-[10px] cursor-pointer transition">
+                                                📎 Pay + Receipt
+                                                <input
+                                                  type="file"
+                                                  accept="image/*,.pdf"
+                                                  className="hidden"
+                                                  onChange={(e) => {
+                                                    const f =
+                                                      e.target.files?.[0];
+                                                    if (f) {
+                                                      handleMarkScheduledInstallmentPaid(
+                                                        row.paymentName,
+                                                        new Date()
+                                                          .toISOString()
+                                                          .split("T")[0],
+                                                        row.amount,
+                                                        f,
+                                                      );
+                                                    }
+                                                  }}
+                                                />
+                                              </label>
+                                            </div>
+                                          )}
+                                        </td>
+                                      </tr>
+                                    );
+                                  })
+                                )}
+                              </tbody>
+                            </table>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <div className="bg-slate-900 text-white p-5 rounded-xl border border-slate-700 shadow-md flex flex-col justify-between">
