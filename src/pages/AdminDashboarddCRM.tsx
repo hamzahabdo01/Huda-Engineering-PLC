@@ -1891,6 +1891,18 @@ export function AdminDashboardd() {
     ]),
   );
 
+  const activePricingRecords = useMemo(() => {
+    return marketerClients.filter((client) => {
+      const clientStatus = (client.status || "").toLowerCase();
+      const isDealStage =
+        clientStatus === "negotiation" || clientStatus === "closed";
+      const hasPricingData =
+        Number(client.total_payment) > 0 || Boolean(client.payment_type);
+
+      return isDealStage && hasPricingData;
+    });
+  }, [marketerClients]);
+
   const pricingFilteredClients = useMemo(() => {
     return marketerClients.filter((client) => {
       const clientStatus = (client.status || "").toLowerCase();
@@ -2173,7 +2185,7 @@ export function AdminDashboardd() {
               : "bg-white text-gray-700 hover:bg-gray-200"
           }`}
         >
-          💳 Pricing & Payment Plans ({marketerClients.length})
+          💳 Pricing & Payment Plans ({activePricingRecords.length})
         </button>
         <button
           onClick={() => setActiveTab("clients")}
