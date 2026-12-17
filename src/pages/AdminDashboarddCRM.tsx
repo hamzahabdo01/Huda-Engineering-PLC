@@ -1381,6 +1381,127 @@ export function AdminDashboardd() {
     );
   };
 
+  const RECEIPT_STORAGE_BUCKET = "cpo-files";
+
+  const extractStorageBucketAndPath = (
+    urlOrPath: string,
+  ): { bucket: string; path: string } | null => {
+    const clean = urlOrPath.trim();
+    if (!clean) return null;
+
+    // استخراج اسم الـ bucket والمسار الفعلي من رابط Supabase العام
+    const match = clean.match(
+      /\/storage\/v1\/object\/public\/([^/]+)\/(.+?)(?:\?.*)?$/,
+    );
+    if (match) {
+      return { bucket: match[1], path: decodeURIComponent(match[2]) };
+    }
+
+    // إذا كان مساراً نسبياً فقط، نعتبره داخل cpo-files
+    if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
+      const normalizedPath = clean.replace(/^\/+/, "");
+      const finalPath = normalizedPath.startsWith("receipts/")
+        ? normalizedPath
+        : `receipts/${normalizedPath}`;
+      return { bucket: RECEIPT_STORAGE_BUCKET, path: finalPath };
+    }
+
+    return null;
+  };
+
+  const handleRemoveReceiptFromPayment = async (
+    paymentId: string,
+    receiptUrlToRemove: string,
+  ) => {
+    if (!selectedClientForPayment) return;
+
+    const confirmRemove = window.confirm(
+      "⚠️ Are you sure you want to remove this receipt from the payment?",
+    );
+    if (!confirmRemove) return;
+
+    const targetPayment = clientPayments.find((p) => p.id === paymentId);
+    if (!targetPayment) return;
+
+    const currentUrls = parseReceiptUrls(targetPayment.receipt_url);
+    const updatedUrls = currentUrls.filter((u) => u !== receiptUrlToRemove);
+    const serializedUpdated = serializeReceiptUrls(updatedUrls);
+
+    // تحديث سجل الدفعة في جدول payments
+    const { error: updateError } = await supabase
+      .from("payments")
+      .update({ receipt_url: serializedUpdated })
+      .eq("id", paymentId);
+
+    if (updateError) {
+      alert("Error removing receipt: " + updateError.message);
+      return;
+    }
+
+    // حذف السجل من جدول receipts إذا كان مرتبطاً بنفس العميل والرابط
+    await supabase
+      .from("receipts")
+      .delete()
+      .eq("lead_id", selectedClientForPayment.id)
+      .eq("receipt_url", receiptUrlToRemove);
+
+    // محاولة حذف الملف من Storage إذا لم يعد مستخدماً في أي دفعة أخرى
+    const isUsedElsewhere = clientPayments.some(
+      (p) =>
+        p.id !== paymentId &&
+        parseReceiptUrls(p.receipt_url).includes(receiptUrlToRemove),
+    );
+    if (!isUsedElsewhere) {
+      const parsedStorage = extractStorageBucketAndPath(receiptUrlToRemove);
+      if (parsedStorage) {
+        await supabase.storage
+          .from(parsedStorage.bucket)
+          .remove([parsedStorage.path]);
+      }
+    }
+
+    // تحديث الحالة في الواجهة فوراً
+    setClientPayments((prev) =>
+      prev.map((p) =>
+        p.id === paymentId ? { ...p, receipt_url: serializedUpdated } : p,
+      ),
+    );
+
+    setMarketerClients((prev) =>
+      prev.map((c) => {
+        if (c.id !== selectedClientForPayment.id) return c;
+        const filteredReceipts = (c.receipts || []).filter(
+          (rc) => rc.receipt_url !== receiptUrlToRemove,
+        );
+        return {
+          ...c,
+          receipt_url:
+            c.receipt_url === receiptUrlToRemove ? null : c.receipt_url,
+          receipts: filteredReceipts,
+          payments: (c.payments || []).map((p) =>
+            p.id === paymentId ? { ...p, receipt_url: serializedUpdated } : p,
+          ),
+        };
+      }),
+    );
+
+    setSelectedClientForPayment((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        receipt_url:
+          prev.receipt_url === receiptUrlToRemove ? null : prev.receipt_url,
+        receipts: (prev.receipts || []).filter(
+          (rc) => rc.receipt_url !== receiptUrlToRemove,
+        ),
+      };
+    });
+
+    if (selectedExistingReceiptUrl === receiptUrlToRemove) {
+      setSelectedExistingReceiptUrl("");
+    }
+  };
+
   
 
   // تحليل جميع روابط الإيصالات المخزنة في حقل receipt_url (سواء رابط واحد أو عدة روابط)
@@ -4289,6 +4410,68 @@ export function AdminDashboardd() {
                                   </div>
                                 )}
                             </div>
+
+                            {selectedScheduleSlot?.paidRecordId &&
+                              (() => {
+                                const activePayment = clientPayments.find(
+                                  (p) =>
+                                    p.id === selectedScheduleSlot.paidRecordId,
+                                );
+                                const slotReceipts = parseReceiptUrls(
+                                  activePayment?.receipt_url,
+                                );
+
+                                return (
+                                  <div className="mb-3 p-3 bg-indigo-950/60 border border-indigo-500/40 rounded-lg space-y-2">
+                                    <div className="flex items-center justify-between">
+                                      <span className="text-[11px] font-bold text-indigo-300">
+                                        🧾 Receipts on{" "}
+                                        {selectedScheduleSlot.paymentName} (
+                                        {slotReceipts.length})
+                                      </span>
+                                    </div>
+
+                                    {slotReceipts.length === 0 ? (
+                                      <p className="text-[11px] text-slate-400 italic">
+                                        No receipts attached to this payment
+                                        yet.
+                                      </p>
+                                    ) : (
+                                      <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                                        {slotReceipts.map((url, idx) => (
+                                          <div
+                                            key={idx}
+                                            className="flex items-center justify-between gap-2 bg-slate-900/90 border border-slate-700 px-2.5 py-1.5 rounded text-xs"
+                                          >
+                                            <a
+                                              href={url}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              className="text-indigo-300 hover:text-indigo-200 font-semibold truncate underline"
+                                            >
+                                              📄 Receipt #{idx + 1}
+                                            </a>
+
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                handleRemoveReceiptFromPayment(
+                                                  activePayment!.id,
+                                                  url,
+                                                )
+                                              }
+                                              className="px-2 py-0.5 bg-red-600 hover:bg-red-500 text-white rounded text-[10px] font-bold shrink-0 transition"
+                                              title="Delete this receipt"
+                                            >
+                                              🗑️ Delete
+                                            </button>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
 
                             {(() => {
                               const existingReceipts = getAllReceiptFiles(
