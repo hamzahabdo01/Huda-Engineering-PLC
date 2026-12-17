@@ -699,7 +699,7 @@ export function AdminDashboardd() {
         Number(newClientForm.payment_interval_months) || 1,
       );
       const yearsNum = Math.max(1, Number(newClientForm.agreement_years) || 2);
-      
+
       const isCustomMode =
         newClientForm.payment_type === "Progressive Payment" &&
         newClientForm.installment_mode === "custom";
@@ -736,16 +736,16 @@ export function AdminDashboardd() {
 
       // 1. Upload receipt file if selected
       if (newClientReceiptFile) {
-        const fileExt = newClientReceiptFile.name.split(".").pop();
+        const fileExt = newClientReceiptFile.name.split(".").pop() || "jpg";
         const filePath = `receipts/${Date.now()}_${Math.random().toString(36).substring(2)}.${fileExt}`;
 
         const { data: uploadData, error: uploadError } = await supabase.storage
-          .from("receipts")
+          .from(RECEIPT_STORAGE_BUCKET)
           .upload(filePath, newClientReceiptFile);
 
         if (!uploadError && uploadData) {
           const { data: pubData } = supabase.storage
-            .from("receipts")
+            .from(RECEIPT_STORAGE_BUCKET)
             .getPublicUrl(filePath);
           uploadedReceiptUrl = pubData.publicUrl;
         }
@@ -1215,10 +1215,12 @@ export function AdminDashboardd() {
 
     setIsSavingPayment(true);
     try {
-      // 1. رفع أي ملفات جديدة محددة (يدعم ملف واحد أو عدة ملفات)
       let uploadedUrls: string[] = [];
       if (newPaymentFiles && newPaymentFiles.length > 0) {
-        uploadedUrls = await uploadMultipleReceipts(newPaymentFiles);
+        uploadedUrls = await uploadMultipleReceipts(
+          newPaymentFiles,
+          selectedClientForPayment.id,
+        );
       }
       if (selectedExistingReceiptUrl) {
         uploadedUrls.push(selectedExistingReceiptUrl);
@@ -1533,14 +1535,15 @@ export function AdminDashboardd() {
   // رفع ملفات متعددة إلى Supabase Storage وإرجاع روابطها
   const uploadMultipleReceipts = async (
     files: FileList | File[],
+    leadId?: string,
   ): Promise<string[]> => {
     const uploadedUrls: string[] = [];
     for (const file of Array.from(files)) {
-      const fileExt = file.name.split(".").pop();
+      const fileExt = file.name.split(".").pop() || "jpg";
       const filePath = `receipts/${Date.now()}_${Math.random().toString(36).substring(2)}.${fileExt}`;
 
       const { data, error } = await supabase.storage
-        .from("receipts")
+        .from(RECEIPT_STORAGE_BUCKET)
         .upload(filePath, file);
 
       if (error || !data) {
@@ -1551,10 +1554,41 @@ export function AdminDashboardd() {
       }
 
       const { data: pubData } = supabase.storage
-        .from("receipts")
+        .from(RECEIPT_STORAGE_BUCKET)
         .getPublicUrl(filePath);
+
       if (pubData?.publicUrl) {
         uploadedUrls.push(pubData.publicUrl);
+
+        if (leadId) {
+          const { data: insertedRc } = await supabase
+            .from("receipts")
+            .insert([
+              {
+                lead_id: leadId,
+                receipt_url: pubData.publicUrl,
+                upload_date: new Date().toISOString(),
+                status: "approved",
+              },
+            ])
+            .select()
+            .single();
+
+          if (insertedRc) {
+            setMarketerClients((prev) =>
+              prev.map((c) =>
+                c.id === leadId
+                  ? { ...c, receipts: [insertedRc, ...(c.receipts || [])] }
+                  : c,
+              ),
+            );
+            setSelectedClientForPayment((prev) =>
+              prev && prev.id === leadId
+                ? { ...prev, receipts: [insertedRc, ...(prev.receipts || [])] }
+                : prev,
+            );
+          }
+        }
       }
     }
     return uploadedUrls;
@@ -1658,7 +1692,10 @@ export function AdminDashboardd() {
   ) => {
     if (!selectedClientForPayment || !files || files.length === 0) return;
 
-    const newUrls = await uploadMultipleReceipts(files);
+    const newUrls = await uploadMultipleReceipts(
+      files,
+      selectedClientForPayment.id,
+    );
     if (newUrls.length === 0) return;
 
     const existingPay = clientPayments.find((p) => p.id === paymentId);
@@ -4188,17 +4225,36 @@ export function AdminDashboardd() {
                                           <div className="flex flex-col items-center gap-1.5">
                                             {/* عرض جميع الإيصالات المرفوعة لهذه الدفعة */}
                                             {receiptUrls.length > 0 && (
-                                              <div className="flex flex-wrap items-center justify-center gap-1">
+                                              <div className="flex flex-wrap items-center justify-center gap-1.5">
                                                 {receiptUrls.map((url, idx) => (
-                                                  <a
-                                                    key={idx}
-                                                    href={url}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    className="px-2 py-0.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded font-bold text-[10px] inline-flex items-center gap-1 transition"
+                                                  <div
+                                                    key={`${url}-${idx}`}
+                                                    className="inline-flex items-center bg-indigo-600 text-white rounded-md overflow-hidden shadow-sm"
                                                   >
-                                                    📄 Receipt #{idx + 1}
-                                                  </a>
+                                                    <a
+                                                      href={url}
+                                                      target="_blank"
+                                                      rel="noopener noreferrer"
+                                                      className="px-2 py-0.5 hover:bg-indigo-700 font-bold text-[10px] inline-flex items-center gap-1 transition"
+                                                    >
+                                                      📄 Receipt #{idx + 1}
+                                                    </a>
+                                                    {row.paidRecord && (
+                                                      <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                          handleRemoveReceiptFromPayment(
+                                                            row.paidRecord!.id,
+                                                            url,
+                                                          )
+                                                        }
+                                                        className="px-1.5 py-0.5 bg-red-600 hover:bg-red-700 text-white font-bold text-[10px] transition"
+                                                        title={`Delete Receipt #${idx + 1}`}
+                                                      >
+                                                        ✕
+                                                      </button>
+                                                    )}
+                                                  </div>
                                                 ))}
                                               </div>
                                             )}
@@ -4238,10 +4294,10 @@ export function AdminDashboardd() {
                                                   row.paymentName,
                                                 )
                                               }
-                                              className="text-red-600 hover:text-white hover:bg-red-600 font-bold px-1.5 py-0.5 rounded transition opacity-0 group-hover:opacity-100 absolute right-1.5 top-1/2 -translate-y-1/2"
+                                              className="px-2 py-0.5 bg-red-100 hover:bg-red-600 text-red-700 hover:text-white rounded text-[10px] font-bold transition"
                                               title="Delete this payment"
                                             >
-                                              ✕
+                                              🗑️ Delete Payment
                                             </button>
                                           </div>
                                         ) : (
@@ -4411,12 +4467,16 @@ export function AdminDashboardd() {
                                 )}
                             </div>
 
-                            {selectedScheduleSlot?.paidRecordId &&
+                            {selectedScheduleSlot &&
                               (() => {
-                                const activePayment = clientPayments.find(
-                                  (p) =>
-                                    p.id === selectedScheduleSlot.paidRecordId,
-                                );
+                                const activePayment =
+                                  selectedScheduleSlot.paidRecordId
+                                    ? clientPayments.find(
+                                        (p) =>
+                                          p.id ===
+                                          selectedScheduleSlot.paidRecordId,
+                                      )
+                                    : null;
                                 const slotReceipts = parseReceiptUrls(
                                   activePayment?.receipt_url,
                                 );
